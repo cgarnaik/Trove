@@ -59,7 +59,7 @@ function Start({ games }: { games: Game[] }) {
   return (
     <>
       <h2>Import</h2>
-      <p>Paste an order history from Epic Games, Steam, GOG, Google Play or Legacy Games. Google Play orders are sorted into games, apps and subscriptions. Nothing joins your library until you press Add. Add-ons and extras in an order history are skipped; you can still add them from there.</p>
+      <p>Paste an order history from Epic Games, Steam, GOG, Google Play or Legacy Games. Google Play orders are sorted into games, apps, movies, books and subscriptions. Nothing joins your library until you press Add. Add-ons and extras in an order history are skipped; you can still add them from there.</p>
       {known.length > 0 && (
         <>
           <h3>Where you left off</h3>
@@ -169,7 +169,7 @@ function Review({ id, onAdded }: { id: string; onAdded: () => void }) {
         </p>
       )}
       {error && <p className="error" role="alert">{error}</p>}
-      {added > 0 && <p role="status">Added {added} {added === 1 ? 'item' : 'items'}. <a href="#">See your games</a>{data.rows.some((r) => r.state === 'added' && r.data.kind === 'app') && <>, <a href="#apps">apps</a></>}{data.rows.some((r) => r.state === 'added' && r.data.kind === 'subscription') && <>, <a href="#subscriptions">subscriptions</a></>}</p>}
+      {added > 0 && <p role="status">Added {added} {added === 1 ? 'item' : 'items'}. <a href="#">See your games</a>{(Object.keys(KINDS) as Kind[]).filter((k) => k !== 'game' && data.rows.some((r) => r.state === 'added' && r.data.kind === k)).map((k) => <span key={k}>, <a href={`#${KINDS[k].many}`}>{KINDS[k].many}</a></span>)}</p>}
       <div className="bar sticky">
         <div className="tabs" role="group" aria-label="Show">
           {tabs.map((s) => <button key={s} aria-pressed={s === current} onClick={() => setTab(s)}>{STATES[s]} {count(s)}</button>)}
@@ -196,7 +196,7 @@ function Review({ id, onAdded }: { id: string; onAdded: () => void }) {
       <Pager pages={list} noun="items" />
       {searching && (
         <Dialog title={`Match “${searching.title}”`} onClose={() => setSearching(undefined)}>
-          <GameSearch initial={searching.title} play={isPlay(searching.data.store)} onPick={(title, meta, website) => {
+          <GameSearch initial={searching.title} play={isPlay(searching.data.store)} kind={searching.data.kind} onPick={(title, meta, website) => {
             patch(searching, { metadata_id: meta?.metadata_id ?? null, state: 'confirmed', ...(meta ? {} : { title }), ...(website && { website }) })
             setSearching(undefined)
           }} />
@@ -268,7 +268,7 @@ function Row({ row, details, metadata, busy, patch, onPicture, onSearch }: {
         </dl>
       )}
       {open && editing === 'picture' && (
-        <div className="panel"><PictureField path={`/import-rows/${row.id}`} title={row.title} picture={d.cover_url} onChange={onPicture} /></div>
+        <div className="panel"><PictureField path={`/import-rows/${row.id}`} title={row.title} kind={d.kind} picture={d.cover_url} onChange={onPicture} /></div>
       )}
       {editing === 'copy' && (
         <form className="panel" onSubmit={(e) => { e.preventDefault(); patch({ ownership: readOwnership(e.currentTarget) }); setEditing(undefined) }}>

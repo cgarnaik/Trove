@@ -1,5 +1,6 @@
 import base64
 import io
+import json
 import sqlite3
 import tempfile
 import time
@@ -61,6 +62,7 @@ def api(tmp_path, monkeypatch, steam):
         n: {"cover_url": "https://x/wiki.jpg", "description": "Spells.", "genres": ["Action"]} for n in names if n == "Spellbreak"})
     monkeypatch.setattr(art, "from_app_store", lambda name: {"cover_url": "https://x/app.jpg", "description": "Farm."} if name == "Doodle Farm" else None)
     monkeypatch.setattr(play, "search", play_search)
+    monkeypatch.setattr(play, "search_media", lambda name, section, limit=6, exact=False: [])
     with TestClient(app_module.app, base_url="http://localhost") as client:
         yield client
         while library._running:
@@ -942,3 +944,58 @@ def test_one_unusual_order_does_not_stop_a_google_play_html(api, monkeypatch):
     assert "No price was found in “No price · 1 Mar 2024”" in imp["rows"][1]["note"]
     bare = "".join(play_html(t, "1 Mar 2024", "₹1.00", "a.d") for t in ("One", "Two")).replace("data-item-type", "data-x")
     assert [r["title"] for r in do_import(api, text=bare, account="b")["rows"]] == ["One", "Two"]
+
+
+def media(title, section, id):
+    return {"metadata_id": f"play:{section}/{id}", "title": title, "cover_url": f"https://x/{id}.jpg", "description": "d", "release_date": None,
+            "website": play.page_of(f"{section}/{id}"), "genres": ["Drama"], "kind": play.MEDIA[section]}
+
+
+def test_movies_and_books_of_a_google_play_history_get_their_own_sections(api, monkeypatch):
+    shop = {"movies": [("Sintel", "s1"), ("Blank: A Love Story", "b1"), ("Twin Film", "t1"), ("Twin Film", "t2")], "books": [("Dragons (Book 1)", "d1")]}
+    monkeypatch.setattr(play, "search_media", lambda name, section, limit=6, exact=False: [
+        media(t, section, i) for t, i in shop[section] if play.key(t) == play.key(name)])
+    order = lambda title, *more: "\n".join([title, title, "5 Sept 2017", "₹0.00", *more]) + "\n"
+    buttons = ("Delete forever", "Show or hide from my library")
+    text = (order("(Sample) Maths 11", *buttons) + order("PasteLina - Icon Pack") + order("Dragons (Book 1)", *buttons) + order("Sintel")
+            + order("Twin Film") + order("(Sample) Dragons (Book 1)", *buttons) + "Blank: A Love Story\nBlank: A Love Story\n19 Oct 2014")
+    imp = do_import(api, text=text, account="me")
+    assert [(r["title"], r["state"], r["data"]["kind"], r["metadata_id"], r["data"]["edition"]) for r in imp["rows"]] == [
+        ("(Sample) Maths 11", "confirmed", "book", None, "Sample"), ("PasteLina - Icon Pack", "confirmed", "app", "play:PasteLina - Icon Pack", ""),
+        ("Dragons (Book 1)", "confirmed", "book", "play:books/d1", ""), ("Sintel", "review", "movie", "play:movies/s1", ""),
+        ("Twin Film", "review", "movie", "play:movies/t1", ""), ("(Sample) Dragons (Book 1)", "confirmed", "book", "play:books/d1", "Sample"),
+        ("Blank: A Love Story", "review", "movie", "play:movies/b1", "")]
+    assert "before the price" in imp["rows"][-1]["note"] and imp["rows"][-1]["data"]["purchase_date"] == "2014-10-19"
+    api.post(f"/api/imports/{imp['id']}/commit")
+    assert {(g["title"], g["kind"], len(g["ownerships"])) for g in api.get("/api/games").json()} == {
+        ("(Sample) Maths 11", "book", 1), ("PasteLina - Icon Pack", "app", 1), ("Dragons (Book 1)", "book", 2)}
+    # Two movies may share a name.
+    with db_module.db(write=True) as c:
+        for i in ("t1", "t2"):
+            c.execute("INSERT OR REPLACE INTO metadata VALUES (?,?)", (f"play:movies/{i}", json.dumps(media("Twin Film", "movies", i))))
+    for i in ("t1", "t2"):
+        assert api.post("/api/games", json={"title": "Twin Film", "metadata_id": f"play:movies/{i}", "kind": "movie", "status": "wishlist"}).status_code == 201
+    assert len([g for g in api.get("/api/games").json() if g["kind"] == "movie"]) == 2
+
+
+def test_google_play_html_tells_movies_and_books_by_their_link(api, monkeypatch):
+    monkeypatch.setattr(play, "details", lambda ref: media("Film", "movies", "f.P") if ref == "movies/f.P" else None)
+    html = (play_html("Film", "1 Mar 2024", "₹0.00", "f.P", 25).replace("/store/apps/details", "/store/movies/details/Film")
+            + play_html("Lost Book", "1 Mar 2024", "₹0.00", "b-_1", 5).replace("/store/apps/", "/store/books/"))
+    imp = do_import(api, text=html, account="me")
+    assert [(r["state"], r["data"]["kind"], r["metadata_id"], r["data"]["page"]) for r in imp["rows"]] == [
+        ("confirmed", "movie", "play:movies/f.P", "https://play.google.com/store/movies/details?id=f.P"),
+        ("confirmed", "book", None, "https://play.google.com/store/books/details?id=b-_1")]
+
+
+def test_a_book_page_is_read(monkeypatch):
+    monkeypatch.setattr(play, "_page", lambda path, params: {
+        "search": '<a class="x" href="/store/books/details/A_Dune?id=d-1"><img><div title="Dune &amp; Co"></div></a>'
+                  '<a href="/store/books/details/B?id=d-2"><div title="Other"></div></a>',
+        "books/details": '<meta property="og:title" content="Dune by F - Books on Google Play"><meta property="og:image" content="https://play.google.com/books/x/d-1?fife">'
+                         '<meta itemprop="description" content="You will be able to read this."><meta itemprop="description" content="Sand &#39;n worms"><meta itemprop="description" content="F was born.">'
+                         '<div itemprop="genre"><span aria-hidden="true">Sci-fi &amp; more</span></div><script type="application/ld+json">'
+                         '{"name": "Dune & Co", "author": [{"name": "F"}], "workExample": {"datePublished": "2003-08-26"}}</script>'}[path])
+    book, = play.search_media("Dune & Co", "books", exact=True)
+    assert (book["metadata_id"], book["title"], book["developers"], book["release_date"], book["genres"], book["description"], book["cover_url"]) == (
+        "play:books/d-1", "Dune & Co", ["F"], "2003-08-26", ["Sci-fi & more"], "Sand 'n worms", "https://play.google.com/books/x/d-1?fife=w512-h768")

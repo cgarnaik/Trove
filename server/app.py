@@ -190,19 +190,19 @@ def games():
 
 
 @app.get("/api/search")
-def search(q: str, play: bool = False):
+def search(q: str, play: bool = False, kind: Kind = "app"):
     try:
         if q.strip().startswith(("https://", "http://")):
             return library.from_link(q)
-        return (library.search_play if play else library.search)(q) if q.strip() else []
+        return (library.search_play(q, kind) if play else library.search(q)) if q.strip() else []
     except (OSError, ValueError, KeyError):
         raise HTTPException(502, "Search is unavailable. Check your connection, or add it without a match.")
 
 
 @app.get("/api/pictures")
-def pictures(q: Title):
+def pictures(q: Title, kind: Kind = "game"):
     try:
-        return library.pictures(q)
+        return library.pictures(q, kind)
     except OSError:
         raise HTTPException(502, "Picture search is unavailable. Check your connection, or use a file or a link.")
 

@@ -9,6 +9,8 @@ import { api, ApiError, KINDS, STORES, type Game, type Kind } from './api'
 const PAGES: { hash: string; name: string; kind?: Kind; icon: string }[] = [
   { hash: '#', name: 'Games', kind: 'game', icon: 'M7 8h10a5 5 0 0 1 4.8 6.2l-.5 2a2.6 2.6 0 0 1-4.6.9L15 15H9l-1.7 2.1a2.6 2.6 0 0 1-4.6-.9l-.5-2A5 5 0 0 1 7 8ZM8 10.5v3M6.5 12h3M16 11h.01M18 13h.01' },
   { hash: '#apps', name: 'Apps', kind: 'app', icon: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z' },
+  { hash: '#movies', name: 'Movies', kind: 'movie', icon: 'M4 4h16v16H4zM8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4' },
+  { hash: '#books', name: 'Books', kind: 'book', icon: 'M12 6c-2-1.6-5-2-9-2v14c4 0 7 .4 9 2 2-1.6 5-2 9-2V4c-4 0-7 .4-9 2ZM12 6v14' },
   { hash: '#subscriptions', name: 'Subscriptions', kind: 'subscription', icon: 'M4 5h16v15H4zM4 10h16M8 3v4M16 3v4M9 15l2 2 4-4' },
   { hash: '#import', name: 'Import', icon: 'M12 3v12M7 10l5 5 5-5M4 20h16' },
   { hash: '#settings', name: 'Settings', icon: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5' },

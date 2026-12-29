@@ -19,7 +19,7 @@ history or purchase emails, and Trove reads them.
 
 ## What it does
 
-- **Games, Apps and Subscriptions**, each in its own section. Move an item to another section with one click.
+- **Games, Apps, Movies, Books and Subscriptions**, each in its own section. Move an item to another section with one click.
 - **One tile per game.** Copies on other stores and accounts are kept inside it, each with its date and price. The tile names the
   stores, and a filter shows what you own in several.
 - **Import** from order histories, purchase emails, plain lists, CSV, Excel, JSON, TXT and screenshots. Duplicates are caught.
@@ -99,7 +99,7 @@ status, rating, hours played, favorite, notes.
   emails are trusted more, because the store wrote the names. Refunds, add-ons and in-app purchases are skipped.
 - **Giveaway names:** endings and beginnings such as "- Amazon Prime", "- Amazon Luna" and "Prime Gaming:" are removed. Demos are
   skipped.
-- **Google Play:** each order is looked up to tell games from apps. A name that Google Play
+- **Google Play:** each order is looked up to tell games, apps, movies and books apart. A name that Google Play
   does not know waits for review, unless it can only be an app, such as a watch face or an icon pack. For an app with a new name,
   press **Search** and paste its Google Play link. A link to an item the store has removed is saved with the name you give. All
   payments for a subscription are kept under one tile.

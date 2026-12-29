@@ -69,8 +69,9 @@ def _search(title):
     return provider.search(title), (provider.search(base) if base != title else [])
 
 
-def search_play(title):
-    metas = {m["metadata_id"]: m for m in play.search(title, 6)}
+def search_play(title, kind="app"):
+    section = None if "://" in title else SECTIONS.get(kind)
+    metas = {m["metadata_id"]: m for m in (play.search_media(title, section) if section else play.search(title, 6))}
     _remember(metas)
     return list(metas.values())
 
@@ -92,7 +93,7 @@ def search(title):
     return list(metas.values())
 
 
-def pictures(title):
+def pictures(title, kind="game"):
     """[{title, cover_url}] to choose from. A source that is down is left out, unless all are."""
     def wikipedia(title):
         return [m | {"title": name} for name, m in art.from_wikipedia(art.names(title, without_edition(title))).items()]
@@ -100,7 +101,7 @@ def pictures(title):
     def google_play(title):
         # Google fills its results with popular apps that have nothing to do with the name.
         words = set(norm(title).split()) - {"the", "of", "and", "a", "in", "for"}
-        return [m for m in search_play(title) if words & set(norm(m["title"]).split())]
+        return [m for m in search_play(title, kind) if words & set(norm(m["title"]).split())]
 
     def ask(source):
         try:
@@ -109,7 +110,8 @@ def pictures(title):
             return None
 
     with ThreadPoolExecutor(3) as pool:
-        found = list(pool.map(ask, (search, wikipedia, google_play)))
+        # Steam and the articles read here are only about games.
+        found = list(pool.map(ask, (google_play,) if kind in SECTIONS else (search, wikipedia, google_play)))
     if all(f is None for f in found):
         raise OSError("no source answered")
     by_url = {m["cover_url"]: m["title"] for f in found for m in f or [] if (m.get("cover_url") or "").startswith("https://")}
@@ -173,6 +175,24 @@ APP_NAME = re.compile(r"\bwatch ?faces?\b|\bwear ?os|\bicon ?pack\b|\blive wallp
 APP, SUBSCRIPTION = "7", "21"
 
 
+# Where Google Play keeps the items of a section. The other sections hold apps.
+SECTIONS = {"movie": "movies", "book": "books"}
+
+
+def _look_up_play(title, data):
+    """What Google Play has for an order: by its link, or else by its name."""
+    if data.get("play_id"):
+        item = play.details(data["play_id"])
+        return [item] if item else []
+    if data["kind"] in SECTIONS:
+        return play.search_media(title.removeprefix("(Sample)").strip(), SECTIONS[data["kind"]], exact=True)
+    found = play.search(title)
+    if (any(play.key(m["title"]) == play.key(title) for m in found) or data.get("play_type") in (APP, SUBSCRIPTION)
+            or data.get("refunded") or data.get("cancelled") or IN_APP.search(title) or APP_NAME.search(title)):
+        return found
+    return play.search_media(title, "movies", exact=True) or found
+
+
 def is_play(data):
     return STORE_HEADINGS.get(_key(data["store"])) == "Google Play"
 
@@ -181,10 +201,23 @@ def _classify_play(title, data, found):
     """(state, candidates, note) for a Google Play order. Sets the section: Google says what is a game and what an app."""
     ids = [m["metadata_id"] for m in found]
     exact = next((m for m in found if play.key(m["title"]) == play.key(title)), None)
+    named = [m for m in found if m["kind"] in SECTIONS]
     # Only the page's HTML has these. The second is Google's own number for what was bought.
     linked, bought = data.get("play_id"), data.get("play_type")
     if data.get("refunded"):
         return "skipped", ids, "This order was refunded or declined."
+    media = play.kind_of(linked or "") or (named[0]["kind"] if named else data["kind"] if data["kind"] in SECTIONS else None)
+    if media:
+        sure = linked or data["kind"] == media or " " in play.key(title)
+        data["kind"], data["platform"] = media, ""
+        if title.startswith("(Sample)"):
+            data["edition"] = data["edition"] or "Sample"
+        if data.get("cancelled"):
+            return "skipped", ids, "This order was cancelled."
+        if named:
+            # Several can share a name, and one word may also be the name of an app that is gone.
+            return ("confirmed", ids, "") if sure and len(named) == 1 else ("review", ids, f"Found by its name as a {media}. Check it, then confirm.")
+        return "confirmed", ids, "Not found on Google Play now, so it keeps what your order history says."
     if bought == SUBSCRIPTION:
         data["kind"] = "subscription"
         return "confirmed", [], ""  # its link is that of the app, which has another name
@@ -269,10 +302,7 @@ def _match_batch(rows):
                 if game:
                     return game, [], ""
             if is_play(data):
-                if data.get("play_id"):
-                    app = play.details(data["play_id"])
-                    return [app] if app else [], [], "play"
-                return play.search(row["title"]), [], "play"
+                return _look_up_play(row["title"], data), [], "play"
             full, base = _search(row["title"])
             named = any(norm(m["title"]) == norm(row["title"]) for m in full)
             if named or not data.get("receipt"):
@@ -297,7 +327,7 @@ def _match_batch(rows):
             note = ""
             if f[2] == "play":
                 state, ids, note = _classify_play(row["title"], data, f[0])
-                best = ids[0] if ids and (state == "confirmed" or "cancelled" in note) and not note.startswith("Not found") else None
+                best = ids[0] if ids and (state == "confirmed" or "cancelled" in note or data["kind"] in SECTIONS) and not note.startswith("Not found") else None
             elif data.get("receipt"):
                 state, ids, note = _classify_receipt(row["title"], *f)
                 best = ids[0] if ids and not note.startswith("Not found") else None
@@ -327,7 +357,7 @@ def _match_batch(rows):
 
 def _loose(metadata_id):
     """Whether a match may be the same item as another match with its name: Google Play and Steam both have some games."""
-    return not metadata_id or metadata_id.startswith("play:")
+    return not metadata_id or metadata_id.startswith("play:") and "/" not in metadata_id  # two movies can share a name
 
 
 def find_game(c, metadata_id, title, kind="game"):
@@ -336,7 +366,7 @@ def find_game(c, metadata_id, title, kind="game"):
         if found:
             return found["id"]
     # A game typed in by hand is the same game once it is matched; two different matches never are.
-    where = "" if _loose(metadata_id) else "AND (metadata_id IS NULL OR metadata_id LIKE 'play:%')"
+    where = "" if _loose(metadata_id) else "AND (metadata_id IS NULL OR metadata_id LIKE 'play:%' AND metadata_id NOT LIKE '%/%')"
     return next((g["id"] for g in c.execute(f"SELECT id, title FROM games WHERE kind=? {where}", (kind,)) if norm(g["title"]) == norm(title)), None)
 
 
@@ -556,6 +586,11 @@ def _sync_batch(games):
     rest = []
     for g in games:
         if g["kind"] != "game":
+            if g["kind"] in SECTIONS:
+                item = play.details(g["metadata_id"]) if (g["metadata_id"] or "").startswith("play:") else None
+                same = [item] if item else play.search_media(g["title"], SECTIONS[g["kind"]], exact=True)
+                _fill(g["id"], same[0] if len(same) == 1 else {}, True)
+                continue
             found = play.search(g["title"])
             # A subscription is named after its app: "ChatGPT Go" belongs to ChatGPT.
             meta = next((m for m in found if play.key(m["title"]) == play.key(g["title"])), None) or next(

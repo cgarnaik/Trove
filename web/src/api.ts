@@ -6,12 +6,15 @@ export const STATUSES = {
 export const KINDS = {
   game: { one: 'game', many: 'games', title: 'All games' },
   app: { one: 'app', many: 'apps', title: 'Apps' },
+  movie: { one: 'movie', many: 'movies', title: 'Movies' },
+  book: { one: 'book', many: 'books', title: 'Books' },
   subscription: { one: 'subscription', many: 'subscriptions', title: 'Subscriptions' },
 }
 export type Kind = keyof typeof KINDS
+export const isMedia = (kind: Kind) => kind === 'movie' || kind === 'book'
 /** The statuses that make sense in a section. */
 export const statusesOf = (kind: Kind) => (Object.entries(STATUSES) as [Status, string][]).filter(([s]) =>
-  kind === 'subscription' ? s === 'active' || s === 'cancelled' : kind === 'app' ? s === 'owned' || s === 'wishlist' : s !== 'active' && s !== 'cancelled')
+  kind === 'subscription' ? s === 'active' || s === 'cancelled' : kind === 'app' ? s === 'owned' || s === 'wishlist' : isMedia(kind) ? s === 'owned' || s === 'wishlist' || s === 'completed' : s !== 'active' && s !== 'cancelled')
 export const TYPES = {
   purchased: 'Paid', free: 'Free', subscription: 'Subscription', physical: 'Physical copy', borrowed: 'Borrowed',
 }

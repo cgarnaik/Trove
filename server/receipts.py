@@ -3,6 +3,7 @@ import datetime
 import re
 from html.parser import HTMLParser
 
+from . import play
 from .parse import ParseError, _parse_date, _rows, parse_price
 
 # Each email starts at one of these, so several can be pasted together.
@@ -206,6 +207,9 @@ def _legacy_history(text):
     return orders
 
 
+# What the page offers below an order. Only books can be deleted or hidden.
+BOOK_BUTTONS = ("delete forever", "show or hide from my library")
+BUTTONS = ("order history", "report a problem", *BOOK_BUTTONS)
 PLAY_ENTRY = rf"^({DAY})\n({MONEY}|Free)$"
 
 
@@ -221,15 +225,20 @@ def _play_history(text):
                            "refunded": bool(re.search(r"\b(refunded|declined)\b", said.replace(block[0].lower(), "")))})
             block, i = [], i + 2
             continue
-        if lines[i].lower() not in ("order history", "report a problem"):
+        if lines[i].lower() in BOOK_BUTTONS and orders and not block:
+            orders[-1]["kind"] = "book"
+        elif lines[i].lower() not in BUTTONS:
             block.append(lines[i])
         i += 1
+    if len(block) > 1 and re.fullmatch(DAY, block[-1]):
+        orders.append({"store": "Google Play", "date": block[-1], "total": "", "items": [(block[0], "", "")], "kind": "app",
+                       "note": "The copied text ends before the price of this order. Set it with Edit copy.", "extra": {"incomplete": True}})
     if len(orders) != len([line for line in lines if re.fullmatch(DAY, line)]):
         raise ParseError("some orders of this Google Play history could not be read. Copy whole orders, from the name to the price.")
     return orders
 
 
-PLAY_HTML = re.compile(r"""<[^>]+\bdata-item-type=|<a [^>]*href=["'][^"']*/store/apps/details\?""", re.I)
+PLAY_HTML = re.compile(r"""<[^>]+\bdata-item-type=|<a [^>]*href=["'][^"']*/store/\w+/details""", re.I)
 
 
 class _PlayPage(HTMLParser):
@@ -244,16 +253,18 @@ class _PlayPage(HTMLParser):
         if a.get("data-item-type"):
             self.finish()
             self.order = {"play_type": a["data-item-type"]}
-        app = re.search(r"/store/apps/details\?(?:.*&)?id=([\w.]+)", a.get("href") or "") if tag == "a" else None
-        if app:
-            self.order |= {"play_id": app[1], "page": f"https://play.google.com/store/apps/details?id={app[1]}"}
-        icon = re.match(r"(https://[\w-]+\.googleusercontent\.com/[\w/-]+)", a.get("src") or "") if tag == "img" else None
+        ref = play.ref(a.get("href") or "") if tag == "a" else None
+        if ref:
+            self.order |= {"play_id": ref, "page": play.page_of(ref)}
+        icon = play.picture(a.get("src") or "") if tag == "img" else ""
         if icon:
-            self.order["icon"] = f"{icon[1]}=s512"
+            self.order["icon"] = icon
 
     def handle_data(self, data):
         text = " ".join(data.split())
-        if not text or text.lower() in ("order history", "report a problem"):
+        if text.lower() in BOOK_BUTTONS and "play_type" in self.order:
+            self.order["book"] = True
+        if not text or text.lower() in BUTTONS:
             return
         self.texts.append(text)
         # Without the attribute that starts each order, the price after the date is what ends one.
@@ -270,7 +281,7 @@ class _PlayPage(HTMLParser):
         date = next((m[0] for t in rest if (m := re.search(DAY, t))), "")
         price = next((t for t in rest if re.fullmatch(rf"{MONEY}|Free", t)), "") or next((m[0] for t in rest if (m := re.search(MONEY, t))), "")
         missing = " or ".join(name for name, value in (("date", date), ("price", price)) if not value)
-        self.orders.append({"store": "Google Play", "date": date, "total": price, "items": [(title, price, "")], "kind": "app",
+        self.orders.append({"store": "Google Play", "date": date, "total": price, "items": [(title, price, "")], "kind": "book" if order.pop("book", False) else "app",
                             "cancelled": bool(re.search(r"\bcancell?ed\b", said, re.I)), "refunded": bool(re.search(r"\b(refunded|declined)\b", said, re.I)),
                             "note": f"No {missing} was found in “{' · '.join(texts)[:200]}”. Set it with Edit copy." if missing else "",
                             "extra": order | {"incomplete": bool(missing)}})

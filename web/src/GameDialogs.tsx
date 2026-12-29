@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { api, ApiError, day, isEpic, isMobile, KINDS, money, statusesOf, TYPES, year, type Game, type Kind, type Meta, type Own, type Ownership, type Status } from './api'
+import { api, ApiError, day, isEpic, isMedia, isMobile, KINDS, money, statusesOf, TYPES, year, type Game, type Kind, type Meta, type Own, type Ownership, type Status } from './api'
 import { Cover } from './Library'
 
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
@@ -104,14 +104,14 @@ export function readOwnership(form: HTMLFormElement): Own {
 const isLink = (s: string) => /^https?:/i.test(s.trim())
 
 /** Searches by name or store link. onPick gets null when the user keeps the typed name without a match, and the link when only that could be used. */
-export function GameSearch({ initial = '', play = false, onPick }: { initial?: string; play?: boolean; onPick: (title: string, m: Meta | null, link?: string) => void }) {
+export function GameSearch({ initial = '', play = false, kind = 'app', onPick }: { initial?: string; play?: boolean; kind?: Kind; onPick: (title: string, m: Meta | null, link?: string) => void }) {
   const [query, setQuery] = useState(initial)
   const [results, setResults] = useState<Meta[]>()
   const { error, busy, run } = useAction()
   const submit = (e: FormEvent) => {
     e.preventDefault()
     setResults(undefined)
-    run(async () => setResults(await api('GET', `/search?q=${encodeURIComponent(query)}${play ? '&play=true' : ''}`)))
+    run(async () => setResults(await api('GET', `/search?q=${encodeURIComponent(query)}${play ? `&play=true&kind=${kind}` : ''}`)))
   }
   return (
     <>
@@ -150,7 +150,7 @@ const loads = (url: string) => new Promise<void>((resolve, reject) => {
 })
 
 /** Sets the picture of a game or an import row from a file, a search or a link. */
-export function PictureField({ path, title, picture, onChange }: { path: string; title: string; picture?: string | null; onChange: () => Promise<void> }) {
+export function PictureField({ path, title, kind = 'game', picture, onChange }: { path: string; title: string; kind?: Kind; picture?: string | null; onChange: () => Promise<void> }) {
   const [results, setResults] = useState<Pick<Meta, 'title' | 'cover_url'>[]>()
   const { error, busy, run } = useAction()
   // An uploaded picture has no address of its own to edit.
@@ -181,7 +181,7 @@ export function PictureField({ path, title, picture, onChange }: { path: string;
         e.preventDefault()
         const q = String(new FormData(e.currentTarget).get('q'))
         setResults(undefined)
-        run(async () => setResults(await api('GET', `/pictures?q=${encodeURIComponent(q)}`)))
+        run(async () => setResults(await api('GET', `/pictures?q=${encodeURIComponent(q)}&kind=${kind}`)))
       }}>
         <label className="grow">Search for an image<input name="q" type="search" required pattern=".*\S.*" maxLength={300} defaultValue={title} /></label>
         <button disabled={busy}>Search image</button>
@@ -209,7 +209,7 @@ export function PictureField({ path, title, picture, onChange }: { path: string;
 
 /** What a new copy starts with. */
 const starter = (kind: Kind, play: boolean): Partial<Own> => ({
-  store: kind === 'game' && !play ? '' : 'Google Play', platform: kind === 'game' && !play ? 'PC' : 'Mobile',
+  store: kind === 'game' && !play ? '' : 'Google Play', platform: isMedia(kind) ? '' : kind === 'game' && !play ? 'PC' : 'Mobile',
   ownership_type: kind === 'subscription' ? 'subscription' : 'purchased', currency: localStorage.currency ?? 'INR',
 })
 
@@ -236,7 +236,7 @@ export function AddGame({ initial, onClose, onChange }: { initial: Kind; onClose
         ) : (
           <>
             {kind === 'game' && <label className="check"><input type="checkbox" checked={play} onChange={(e) => setPlay(e.target.checked)} /> Mobile game, search Google Play</label>}
-            <GameSearch key={`${kind}${play}`} play={kind === 'app' || play} onPick={(title, meta, website) => setPicked({ title, meta, website })} />
+            <GameSearch key={`${kind}${play}`} play={kind !== 'game' || play} kind={kind} onPick={(title, meta, website) => setPicked({ title, meta, website })} />
           </>
         )}
         <form className="panel" onSubmit={(e) => {
@@ -337,7 +337,7 @@ export function GameDetails({ game, onClose, onChange }: { game: Game; onClose: 
   const link = (m: Meta, keep_picture: boolean) =>
     act('POST', `/games/${game.id}/link`, { metadata_id: m.metadata_id, keep_picture }, () => show(undefined))
   const facts = [
-    ['Released', game.release_date], ['Developer', game.developers.join(', ')], ['Publisher', game.publishers.join(', ')],
+    ['Released', game.release_date], [kind === 'book' ? 'Author' : 'Developer', game.developers.join(', ')], ['Publisher', game.publishers.join(', ')],
     ['Genres', game.genres.join(', ')], ['Platforms', game.platforms.join(', ')],
   ].filter(([, v]) => v)
 
@@ -363,13 +363,13 @@ export function GameDetails({ game, onClose, onChange }: { game: Game; onClose: 
       {error && <p className="error" role="alert">{error}</p>}
       {panel === 'picture' && (
         <div className="panel">
-          <PictureField path={`/games/${game.id}`} title={game.title} picture={game.cover_url} onChange={onChange} />
+          <PictureField path={`/games/${game.id}`} title={game.title} kind={kind} picture={game.cover_url} onChange={onChange} />
           {game.website && <p className="actions"><button onClick={() => show('link')}>Change store link</button></p>}
         </div>
       )}
       {panel === 'link' && !linked && (
         <div className="panel">
-          <GameSearch initial={game.title} play={kind !== 'game' || game.ownerships.some(isMobile)} onPick={(_, meta, website) => {
+          <GameSearch initial={game.title} play={kind !== 'game' || game.ownerships.some(isMobile)} kind={kind} onPick={(_, meta, website) => {
             if (!meta) return website ? act('PATCH', `/games/${game.id}`, { website }, () => show(undefined)) : show(undefined)
             if (game.cover_url && meta.cover_url && game.cover_url !== meta.cover_url) setLinked(meta)
             else link(meta, false)

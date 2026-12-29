@@ -10,7 +10,7 @@ from threading import Lock
 
 STATUSES = ("wishlist", "owned", "backlog", "playing", "completed", "completed_100", "dropped", "on_hold",
             "active", "cancelled")  # the last two are for subscriptions
-KINDS = ("game", "app", "subscription")
+KINDS = ("game", "app", "movie", "book", "subscription")
 OWNERSHIP_TYPES = ("purchased", "free", "subscription", "physical", "borrowed")
 GAME_FIELDS = ("title", "metadata_id", "cover_url", "background_url", "description", "release_date", "website",
                "developers", "publishers", "genres", "platforms")

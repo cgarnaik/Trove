@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useAction } from './GameDialogs'
-import { api, day, isEpic, isMobile, KINDS, money, STATUSES, statusesOf, TYPES, year, type Game, type Kind, type Ownership, type Status } from './api'
+import { api, day, isEpic, isMedia, isMobile, KINDS, money, STATUSES, statusesOf, TYPES, year, type Game, type Kind, type Ownership, type Status } from './api'
 
 /** What each sort compares, and its order before and after the button beside it is pressed. */
 const SORTS: Record<string, { value: (g: Game) => string | number; down?: boolean; order: [string, string] }> = {
@@ -206,9 +206,9 @@ export function Library({ kind, games: all, onOpen, onAdd, onChange }: {
     const money_ = ['Spent', Object.entries(spent).map(([c, n]) => money(n, c || null)).join(' + ') || '0']
     const is = (s: Status) => String(games.filter((g) => g.status === s).length)
     if (kind === 'subscription') return [['Active', is('active')], ['Cancelled', is('cancelled')], ['Payments', String(games.reduce((n, g) => n + g.ownerships.length, 0))], money_]
-    if (kind === 'app') {
+    if (kind !== 'game') {
       const free = owned.filter((g) => g.ownerships.every((o) => o.ownership_type === 'free')).length
-      return [['Apps', String(owned.length)], ['Paid', String(owned.length - free)], ['Free', String(free)], money_]
+      return [[title, String(owned.length)], ['Paid', String(owned.length - free)], ['Free', String(free)], money_]
     }
     const done = owned.filter((g) => g.status.startsWith('completed')).length
     return [
@@ -293,7 +293,7 @@ export function Library({ kind, games: all, onOpen, onAdd, onChange }: {
       <section className="empty">
         <h2>No {many} yet</h2>
         <p>{kind === 'game' ? 'Bring in every game you own at once from a list, a spreadsheet or a screenshot, or add them one at a time.'
-          : `Paste your Google Play order history on the Import page. It sorts games, apps and subscriptions by itself. Or add one ${one} at a time.`}</p>
+          : `Paste your Google Play order history on the Import page. It sorts every order into its section by itself. Or add one ${one} at a time.`}</p>
         <a className="button primary" href="#import">Import</a> <button onClick={onAdd}>Add one {one}</button>
       </section>
     )
@@ -338,7 +338,7 @@ export function Library({ kind, games: all, onOpen, onAdd, onChange }: {
         </label>
         <button aria-expanded={open} aria-controls="filters" onClick={() => setOpen(!open)}>Filters{inUse.length > 0 && ` (${inUse.length})`}</button>
         <label className="inline">Sort
-          <select value={sort} onChange={(e) => { setSort(e.target.value); setReversed(false) }}>{Object.keys(SORTS).filter((k) => (kind === 'game' || k !== 'Release date') && (kind === 'app' || k !== 'Category')).map((k) => <option key={k}>{k}</option>)}</select>
+          <select value={sort} onChange={(e) => { setSort(e.target.value); setReversed(false) }}>{Object.keys(SORTS).filter((k) => (kind === 'game' || isMedia(kind) || k !== 'Release date') && (kind === 'app' || k !== 'Category')).map((k) => <option key={k}>{k}</option>)}</select>
         </label>
         <button className="square-button" aria-pressed={reversed} aria-label={`Reverse order, now ${SORTS[sort].order[+reversed]}`} title={SORTS[sort].order[+reversed]} onClick={() => setReversed(!reversed)}>
           <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M3 16l4 4 4-4M13 6h8M13 12h6M13 18h3" /></svg>
@@ -355,7 +355,7 @@ export function Library({ kind, games: all, onOpen, onAdd, onChange }: {
       <Pills label="Store" value={store} onChange={setStore} options={[['', 'All stores'], ...stores]} />
       {open && (
         <div className="filters card" id="filters">
-          {kind !== 'subscription' && <Pills label={kind === 'game' ? 'Genre' : 'Category'} value={genre} onChange={setGenre} options={[['', kind === 'game' ? 'All genres' : 'All categories'], ...genres]} />}
+          {kind !== 'subscription' && genres.length > 0 && <Pills label={kind === 'app' ? 'Category' : 'Genre'} value={genre} onChange={setGenre} options={[['', kind === 'app' ? 'All categories' : 'All genres'], ...genres]} />}
           <Pick label="Account" value={account} onChange={setAccount} options={[['', 'All accounts'], ...accounts, [NO_ACCOUNT, 'No account set']]} />
           <Pick label="Free or paid" value={cost} onChange={setCost} options={FREE} />
           {kind === 'subscription' && <Pick label="Category" value={genre} onChange={setGenre} options={[['', 'All categories'], ...genres]} />}
@@ -402,7 +402,7 @@ export function Library({ kind, games: all, onOpen, onAdd, onChange }: {
       {error && <p className="error" role="alert">{error}</p>}
       {!shown.length && <p>No {many} match these filters.</p>}
       {view === 'grid' && (
-        <ul className={kind === 'game' ? 'grid' : 'grid icons'}>
+        <ul className={kind === 'game' || isMedia(kind) ? 'grid' : 'grid icons'}>
           {list.items.map(({ g, copies }) => (
             <li key={query.trim() && copies[0] ? copies[0].id : g.id}>
               <button className="tile" onClick={() => onOpen(g.id)}>
