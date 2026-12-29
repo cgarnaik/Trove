@@ -999,3 +999,15 @@ def test_a_book_page_is_read(monkeypatch):
     book, = play.search_media("Dune & Co", "books", exact=True)
     assert (book["metadata_id"], book["title"], book["developers"], book["release_date"], book["genres"], book["description"], book["cover_url"]) == (
         "play:books/d-1", "Dune & Co", ["F"], "2003-08-26", ["Sci-fi & more"], "Sand 'n worms", "https://play.google.com/books/x/d-1?fife=w512-h768")
+
+
+def test_a_backup_keeps_copies_bought_on_different_days(api):
+    own = {"store": "Steam", "account": "a", "purchase_date": "2024-01-01"}
+    id = api.post("/api/games", json={"title": "Twice", "ownership": own}).json()["id"]
+    api.post(f"/api/games/{id}/ownerships", json=own | {"purchase_date": "2025-01-01"})
+    backup = api.get("/api/export.json").content
+    assert states(do_import(api, "backup.json", backup)) == ["duplicate", "duplicate"]
+    api.delete("/api/games")
+    imp = do_import(api, "backup.json", backup)
+    api.post(f"/api/imports/{imp['id']}/commit")
+    assert [o["purchase_date"] for o in api.get("/api/games").json()[0]["ownerships"]] == ["2024-01-01", "2025-01-01"]

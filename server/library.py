@@ -391,7 +391,10 @@ def _same_account(a, b):
 def _is_duplicate(own, existing):
     """The same copy again, or one that names no store or account for a game that is already there."""
     if own.get("game"):  # a backup lists every copy in full, so only an equal one repeats
-        return any(_own_key(o) == _own_key(own) and (own.get("kind") != "subscription" or o["purchase_date"] == own["purchase_date"]) and o["account"].casefold() == own["account"].casefold() for o in existing)
+        def same_day(o):
+            # Bought again on another day is another copy. A date that is missing tells nothing, except for payments.
+            return o["purchase_date"] == own["purchase_date"] or own.get("kind") != "subscription" and not (o["purchase_date"] and own["purchase_date"])
+        return any(_own_key(o) == _own_key(own) and same_day(o) and o["account"].casefold() == own["account"].casefold() for o in existing)
     if own.get("kind") == "subscription":  # every payment counts
         return any(_same(o, own, "store") and _same_account(o, own) and o["purchase_date"] == own["purchase_date"] for o in existing)
     return bool(existing) and (not own["store"] or any(
