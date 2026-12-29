@@ -306,6 +306,8 @@ def _match_batch(rows):
                 best = ids[0] if ids else None
             if best and best == data["metadata_id"]:
                 state = "confirmed"
+            if data.get("incomplete") and state == "confirmed":
+                state = "review"
             if data.get("ocr"):
                 # Screens are full of short words that are also game names, and of text that is no game at all.
                 if not ids:

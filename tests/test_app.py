@@ -930,4 +930,15 @@ def test_google_play_html_finds_apps_by_their_link(api, monkeypatch):
     assert {g["title"]: (g["status"], g["website"], g["cover_url"]) for g in api.get("/api/games").json()} == {
         "ChatGPT Go": ("cancelled", page + "a.chat", icon + "21_a=s512"), "New Name": ("owned", "https://x/new", "https://x/new.png"),
         "Gone": ("owned", page + "a.gone", icon + "7_a=s512"), "No link": ("owned", "https://x/mine", "https://x/mine.png")}
-    assert "no date or price" in api.post("/api/imports", data={"account": "a", "text": play_html("A", "soon", "₹1.00", "a.b") * 2}).json()["detail"]
+
+
+def test_one_unusual_order_does_not_stop_a_google_play_html(api, monkeypatch):
+    monkeypatch.setattr(play, "details", lambda id: None)
+    imp = do_import(api, account="a", text=play_html("Soon", "soon", "₹1.00", "a.a") + play_html("No price", "1 Mar 2024", "", "a.b")
+                    + play_html("Monthly", "Paid on 1 Mar 2024", "₹399.00/month", "a.c") + play_html("Fine", "1 Mar 2024", "₹1.00", "a.d"))
+    assert [(r["title"], r["state"], r["data"]["purchase_date"], r["data"]["purchase_price"]) for r in imp["rows"]] == [
+        ("Soon", "review", None, 1), ("No price", "review", "2024-03-01", None),
+        ("Monthly", "confirmed", "2024-03-01", 399), ("Fine", "confirmed", "2024-03-01", 1)]
+    assert "No price was found in “No price · 1 Mar 2024”" in imp["rows"][1]["note"]
+    bare = "".join(play_html(t, "1 Mar 2024", "₹1.00", "a.d") for t in ("One", "Two")).replace("data-item-type", "data-x")
+    assert [r["title"] for r in do_import(api, text=bare, account="b")["rows"]] == ["One", "Two"]

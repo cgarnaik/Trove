@@ -242,9 +242,8 @@ class _PlayPage(HTMLParser):
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         if a.get("data-item-type"):
-            if self.order.get("play_type"):
-                raise ParseError("an order in this Google Play HTML has no date or price that could be read. Copy whole orders.")
-            self.order, self.texts = {"play_type": a["data-item-type"]}, []
+            self.finish()
+            self.order = {"play_type": a["data-item-type"]}
         app = re.search(r"/store/apps/details\?(?:.*&)?id=([\w.]+)", a.get("href") or "") if tag == "a" else None
         if app:
             self.order |= {"play_id": app[1], "page": f"https://play.google.com/store/apps/details?id={app[1]}"}
@@ -256,22 +255,35 @@ class _PlayPage(HTMLParser):
         text = " ".join(data.split())
         if not text or text.lower() in ("order history", "report a problem"):
             return
-        if not (len(self.texts) > 1 and re.fullmatch(DAY, self.texts[-1]) and re.fullmatch(rf"{MONEY}|Free", text)):
-            self.texts.append(text)
-            return
-        title, *said, date = self.texts
-        said = " ".join(said).lower()
-        self.orders.append({"store": "Google Play", "date": date, "total": text, "items": [(title, text, "")], "kind": "app",
-                            "cancelled": bool(re.search(r"\bcancell?ed\b", said)), "refunded": bool(re.search(r"\b(refunded|declined)\b", said)),
-                            "extra": self.order})
+        self.texts.append(text)
+        # Without the attribute that starts each order, the price after the date is what ends one.
+        if "play_type" not in self.order and len(self.texts) > 2 and re.fullmatch(DAY, self.texts[-2]) and re.fullmatch(rf"{MONEY}|Free", text):
+            self.finish()
+
+    def finish(self):
+        order, texts = self.order, self.texts
         self.order, self.texts = {}, []
+        if not texts or not ("play_type" in order or len(texts) > 2):
+            return
+        title, *rest = texts
+        said = " ".join(rest)
+        date = next((m[0] for t in rest if (m := re.search(DAY, t))), "")
+        price = next((t for t in rest if re.fullmatch(rf"{MONEY}|Free", t)), "") or next((m[0] for t in rest if (m := re.search(MONEY, t))), "")
+        missing = " or ".join(name for name, value in (("date", date), ("price", price)) if not value)
+        self.orders.append({"store": "Google Play", "date": date, "total": price, "items": [(title, price, "")], "kind": "app",
+                            "cancelled": bool(re.search(r"\bcancell?ed\b", said, re.I)), "refunded": bool(re.search(r"\b(refunded|declined)\b", said, re.I)),
+                            "note": f"No {missing} was found in “{' · '.join(texts)[:200]}”. Set it with Edit copy." if missing else "",
+                            "extra": order | {"incomplete": bool(missing)}})
 
 
 def _play_html(text):
     page = _PlayPage()
     page.feed(text)
-    if page.order.get("play_type") and page.orders:
-        page.orders[-1]["note"] = "The copied HTML ends in the middle of the order after this one. Copy again to get the rest."
+    cut = "play_type" in page.order and not page.texts
+    page.finish()
+    if cut and page.orders:
+        note = "The copied HTML ends in the middle of the order after this one. Copy again to get the rest."
+        page.orders[-1]["note"] = f"{page.orders[-1]['note']} {note}".strip()
     return page.orders
 
 
