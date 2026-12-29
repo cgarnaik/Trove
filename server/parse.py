@@ -212,7 +212,9 @@ def _heading(name):
 
 def from_text(text):
     """Purchase emails, or lists and order histories. A store heading applies to the lines below it."""
-    from .receipts import from_history, from_receipts, refuse_unknown_order
+    from .receipts import PLAY_HTML, from_history, from_receipts, refuse_unknown_order
+    if PLAY_HTML.search(text):
+        return from_history(text, "")
     receipts = from_receipts(text)
     if receipts:
         return receipts

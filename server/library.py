@@ -169,6 +169,10 @@ IN_APP = re.compile(r"\bpack of \d+|^[\d,.]+ |\b(?:coins|gems|diamonds|credits|t
 APP_NAME = re.compile(r"\bwatch ?faces?\b|\bwear ?os|\bicon ?pack\b|\blive wallpapers?\b|\bkwgt\b|\bwidgets?\b|\blauncher\b", re.I)
 
 
+# How the HTML of Google Play's order history numbers what was bought.
+APP, SUBSCRIPTION = "7", "21"
+
+
 def is_play(data):
     return STORE_HEADINGS.get(_key(data["store"])) == "Google Play"
 
@@ -177,14 +181,27 @@ def _classify_play(title, data, found):
     """(state, candidates, note) for a Google Play order. Sets the section: Google says what is a game and what an app."""
     ids = [m["metadata_id"] for m in found]
     exact = next((m for m in found if play.key(m["title"]) == play.key(title)), None)
+    # Only the page's HTML has these. The second is Google's own number for what was bought.
+    linked, bought = data.get("play_id"), data.get("play_type")
     if data.get("refunded"):
         return "skipped", ids, "This order was refunded or declined."
+    if bought == SUBSCRIPTION:
+        data["kind"] = "subscription"
+        return "confirmed", [], ""  # its link is that of the app, which has another name
+    if linked and bought == APP and found:
+        exact = found[0]  # it may have a new name
     if exact:
         data["kind"] = exact["kind"]
         first = [exact["metadata_id"], *(i for i in ids if i != exact["metadata_id"])]
         return ("skipped", first, "This order was cancelled.") if data.get("cancelled") else ("confirmed", first, "")
-    if not data.get("cancelled") and IN_APP.search(title):
+    if bought == APP and data.get("cancelled"):
+        return "skipped", ids, "This order was cancelled."
+    if not data.get("cancelled") and bought != APP and IN_APP.search(title):
         return "skipped", ids, "Bought inside an app, not an app itself."
+    if linked and found:
+        return "review", ids, f"Its link opens {found[0]['title']}, so it may be something bought inside that app."
+    if not data.get("cancelled") and (linked or bought == APP):
+        return "confirmed", ids, "Not found on Google Play now, so it keeps what your order history says. Check if it is an app or a game."
     if not data.get("cancelled") and APP_NAME.search(title):
         data["kind"] = "app"
         return "confirmed", ids, "Not found on Google Play now, so it keeps the name from the store."
@@ -252,6 +269,9 @@ def _match_batch(rows):
                 if game:
                     return game, [], ""
             if is_play(data):
+                if data.get("play_id"):
+                    app = play.details(data["play_id"])
+                    return [app] if app else [], [], "play"
                 return play.search(row["title"]), [], "play"
             full, base = _search(row["title"])
             named = any(norm(m["title"]) == norm(row["title"]) for m in full)
@@ -595,6 +615,9 @@ def commit(c, import_id):
             save_cover(c, game_id, base64.b64decode(picture.partition(",")[2]))
         if d.get("website"):
             update(c, "games", game_id, {"website": d["website"]})
+        # What the order history itself gave only fills gaps.
+        saved = c.execute("SELECT cover_url, website FROM games WHERE id=?", (game_id,)).fetchone()
+        update(c, "games", game_id, {k: d[given] for k, given in (("cover_url", "icon"), ("website", "page")) if d.get(given) and not saved[k]})
         update(c, "import_rows", r["id"], {"state": "added"})
     return len(rows)
 

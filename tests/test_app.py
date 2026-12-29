@@ -899,3 +899,35 @@ def test_linking_a_saved_game_keeps_its_name_and_the_chosen_picture(api):
     assert (game()["title"], game()["cover_url"], game()["genres"]) == ("My Cyberpunk", "https://x/mine.jpg", ["RPG"])
     assert link(ids[0]) == 204 and game()["cover_url"] == "https://x/c.jpg"
     assert link(ids[1]) == 409 and link("nope") == 404
+
+
+def play_html(title, date, price, id, kind=7, said=""):
+    link = f'<a class="x" href="/store/apps/details?id={id}">{title}</a>' if id else title
+    return (f'<div data-item-type="{kind}"><div><img src="https://play-lh.googleusercontent.com/ic-{kind}_a=s50" srcset="x 2x" alt="{title}"></div>'
+            f'<div><div>{link}<div>{said}</div></div><div>{date}</div></div><div>{price}</div><div></div></div>')
+
+
+def test_google_play_html_finds_apps_by_their_link(api, monkeypatch):
+    known = {"a.new": ("New Name", "game"), "a.chat": ("ChatGPT", "app"), "a.city": ("City", "game")}
+    monkeypatch.setattr(play, "details", lambda id: {"metadata_id": f"play:{id}", "title": known[id][0], "kind": known[id][1], "website": "https://x/new",
+                                                     "cover_url": "https://x/new.png", "release_date": None, "genres": []} if id in known else None)
+    text = (play_html("ChatGPT Go", "30 Oct 2026", "₹399.00", "a.chat", 21, "Cancelled") + play_html("Old &amp; Name", "20 Sept 2026", "₹1,050.00", "a.new")
+            + play_html("Gone", "1 Mar 2024", "₹0.00", "a.gone") + play_html("Back", "1 Mar 2024", "₹10.00", "a.new", 7, "Refunded")
+            + play_html("Season pass", "1 Mar 2024", "₹10.00", "a.city", 99) + play_html("No link", "1 Mar 2024", "₹10.00", "")
+            + '<div data-item-type="7"><img src="https://play-lh')
+    assert "which account" in api.post("/api/imports", data={"text": text}).json()["detail"]
+    imp = do_import(api, text=text, account="me@mail.com")
+    assert [(r["title"], r["state"], r["data"]["kind"], r["metadata_id"]) for r in imp["rows"]] == [
+        ("ChatGPT Go", "confirmed", "subscription", None), ("Old & Name", "confirmed", "game", "play:a.new"), ("Gone", "confirmed", "app", None),
+        ("Back", "skipped", "app", None), ("Season pass", "review", "app", None), ("No link", "confirmed", "app", None)]
+    assert "middle of the order" in imp["rows"][-1]["note"]
+    assert (imp["rows"][1]["data"]["purchase_date"], imp["rows"][1]["data"]["purchase_price"]) == ("2026-09-20", 1050)
+    # A picture and link that are already there stay.
+    mine = api.post("/api/games", json={"title": "No link", "kind": "app", "status": "wishlist", "website": "https://x/mine"}).json()["id"]
+    api.patch(f"/api/games/{mine}", json={"cover_url": "https://x/mine.png"})
+    api.post(f"/api/imports/{imp['id']}/commit")
+    page, icon = "https://play.google.com/store/apps/details?id=", "https://play-lh.googleusercontent.com/ic-"
+    assert {g["title"]: (g["status"], g["website"], g["cover_url"]) for g in api.get("/api/games").json()} == {
+        "ChatGPT Go": ("cancelled", page + "a.chat", icon + "21_a=s512"), "New Name": ("owned", "https://x/new", "https://x/new.png"),
+        "Gone": ("owned", page + "a.gone", icon + "7_a=s512"), "No link": ("owned", "https://x/mine", "https://x/mine.png")}
+    assert "no date or price" in api.post("/api/imports", data={"account": "a", "text": play_html("A", "soon", "₹1.00", "a.b") * 2}).json()["detail"]

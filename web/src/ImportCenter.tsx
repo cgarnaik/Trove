@@ -45,6 +45,12 @@ function Start({ games }: { games: Game[] }) {
     const form = new FormData(e.currentTarget)
     // An empty file input still submits one nameless file.
     if (!(form.get('files') as File)?.name) form.delete('files')
+    // The server takes at most 1 MB as text, and the HTML of a long history is more.
+    const text = String(form.get('text'))
+    if (text.length > 300_000) {
+      form.delete('text')
+      form.append('files', new File([text], 'Pasted text.txt'))
+    }
     run(async () => {
       const { id } = await api<{ id: string }>('POST', '/imports', form)
       location.hash = `#import/${id}`
@@ -87,7 +93,7 @@ function Start({ games }: { games: Game[] }) {
         </div>
         {/* Both stay in the form, so switching loses nothing. */}
         <label hidden={files}>Game names, one per line, purchase emails, or an order history<textarea ref={paste} name="text" rows={9} />
-          <small>To mix stores, put a heading such as “Epic (you@mail.com)” above each store’s games.</small>
+          <small>To mix stores, put a heading such as “Epic (you@mail.com)” above each store’s games. For Google Play you can also paste the HTML of the order history page: its links find the exact apps.</small>
         </label>
         <label hidden={!files}>Files
           <input name="files" type="file" multiple accept=".csv,.tsv,.xlsx,.xlsm,.json,.txt,.png,.jpg,.jpeg,.webp,.bmp" />
@@ -210,11 +216,11 @@ function Row({ row, details, metadata, busy, patch, onPicture, onSearch }: {
   const copy = [d.store, d.account || (d.store && 'no account set'), d.edition, d.platform, d.purchase_date, d.purchase_price != null && `${d.purchase_price} ${d.currency ?? ''}`]
   return (
     <li>
-      <Cover game={{ title: match?.title ?? '', cover_url: d.cover_url || (match?.cover_url ?? null) }} />
+      <Cover game={{ title: match?.title ?? '', cover_url: d.cover_url || match?.cover_url || d.icon || null }} />
       <div className="detected">
         <strong>{row.title}</strong>
         <small>{copy.filter(Boolean).join(' · ') || 'No store set'}</small>
-        {d.website && <small><a href={d.website} target="_blank" rel="noreferrer">Store link saved</a></small>}
+        {(d.website || d.page) && <small><a href={d.website || d.page} target="_blank" rel="noreferrer">Store link</a></small>}
         {row.note && <small className="warn">{row.note}</small>}
       </div>
       {open ? (

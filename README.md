@@ -71,6 +71,7 @@ for each account, so you only copy what is new.
 | Source | Stores | Good to know |
 |---|---|---|
 | Order history, pasted as text | Epic Games, Steam, GOG, Google Play, Legacy Games | Paste one store at a time and enter the account. |
+| Order history, pasted as HTML | Google Play | Copy the element that holds the orders from the browser's developer tools. Its links find the exact apps. An app Google has removed keeps the name, picture and link from the page. |
 | Purchase email, pasted as text | Epic Games, Steam, GOG, EA | Store, account, price and date are read from it. |
 | List of names | Any | A heading can set the store and account, see below. |
 | CSV or Excel | Any | Needs a column named Title, Game or Name. |

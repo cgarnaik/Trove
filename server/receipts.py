@@ -1,6 +1,7 @@
 """Reads the text of store purchase emails and order history pages."""
 import datetime
 import re
+from html.parser import HTMLParser
 
 from .parse import ParseError, _parse_date, _rows, parse_price
 
@@ -228,10 +229,58 @@ def _play_history(text):
     return orders
 
 
+PLAY_HTML = re.compile(r"""<[^>]+\bdata-item-type=|<a [^>]*href=["'][^"']*/store/apps/details\?""", re.I)
+
+
+class _PlayPage(HTMLParser):
+    """Orders from the HTML of Google Play's order history. Goes by order and content, as Google's class names change."""
+
+    def __init__(self):
+        super().__init__()
+        self.orders, self.order, self.texts = [], {}, []
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if a.get("data-item-type"):
+            if self.order.get("play_type"):
+                raise ParseError("an order in this Google Play HTML has no date or price that could be read. Copy whole orders.")
+            self.order, self.texts = {"play_type": a["data-item-type"]}, []
+        app = re.search(r"/store/apps/details\?(?:.*&)?id=([\w.]+)", a.get("href") or "") if tag == "a" else None
+        if app:
+            self.order |= {"play_id": app[1], "page": f"https://play.google.com/store/apps/details?id={app[1]}"}
+        icon = re.match(r"(https://[\w-]+\.googleusercontent\.com/[\w/-]+)", a.get("src") or "") if tag == "img" else None
+        if icon:
+            self.order["icon"] = f"{icon[1]}=s512"
+
+    def handle_data(self, data):
+        text = " ".join(data.split())
+        if not text or text.lower() in ("order history", "report a problem"):
+            return
+        if not (len(self.texts) > 1 and re.fullmatch(DAY, self.texts[-1]) and re.fullmatch(rf"{MONEY}|Free", text)):
+            self.texts.append(text)
+            return
+        title, *said, date = self.texts
+        said = " ".join(said).lower()
+        self.orders.append({"store": "Google Play", "date": date, "total": text, "items": [(title, text, "")], "kind": "app",
+                            "cancelled": bool(re.search(r"\bcancell?ed\b", said)), "refunded": bool(re.search(r"\b(refunded|declined)\b", said)),
+                            "extra": self.order})
+        self.order, self.texts = {}, []
+
+
+def _play_html(text):
+    page = _PlayPage()
+    page.feed(text)
+    if page.order.get("play_type") and page.orders:
+        page.orders[-1]["note"] = "The copied HTML ends in the middle of the order after this one. Copy again to get the rest."
+    return page.orders
+
+
 def from_history(text, account):
     """Rows for a store's order history page, or None when the text is none."""
     text = text.replace("\r", "").replace("\u00a0", " ")
-    if re.search(r"Description\s*Purchased", text):
+    if PLAY_HTML.search(text):
+        orders = _play_html(text)
+    elif re.search(r"Description\s*Purchased", text):
         orders = _epic_history(text)
     elif re.search(r"^\s*order #\w+", text, re.I | re.M):
         orders = _gog_history(text)
@@ -251,6 +300,7 @@ def from_history(text, account):
         for r in found:
             r["data"]["source"] = f"{order['store']} order {order.get('order') or 'history'}"
             r["data"]["history"] = True
+            r["data"] |= order.get("extra", {})
             r["note"] = f"{r['note']} {order.get('note', '')}".strip()
         rows += found
     return rows
