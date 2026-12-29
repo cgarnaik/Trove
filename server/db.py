@@ -34,9 +34,7 @@ CREATE TABLE IF NOT EXISTS import_rows (
 CREATE INDEX IF NOT EXISTS import_rows_import ON import_rows(import_id, pos);
 CREATE TABLE IF NOT EXISTS covers (game_id TEXT PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE, jpeg BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS metadata (id TEXT PRIMARY KEY, json TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS accounts (name TEXT PRIMARY KEY, salt BLOB NOT NULL, hash BLOB NOT NULL);
-CREATE TABLE IF NOT EXISTS sessions (
-  hash BLOB PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(name) ON DELETE CASCADE, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions (hash BLOB PRIMARY KEY, created_at TEXT NOT NULL);
 """
 
 
@@ -44,6 +42,8 @@ def init():
     PATH.parent.mkdir(parents=True, exist_ok=True)
     c = sqlite3.connect(PATH)
     c.execute("PRAGMA journal_mode=WAL")
+    if "account" in [col[1] for col in c.execute("PRAGMA table_info(sessions)")]:
+        c.executescript("DROP TABLE sessions; DROP TABLE accounts;")  # from when each person signed up
     c.executescript(SCHEMA)
     if "account" not in [col[1] for col in c.execute("PRAGMA table_info(ownerships)")]:
         c.execute("ALTER TABLE ownerships ADD COLUMN account TEXT NOT NULL DEFAULT ''")

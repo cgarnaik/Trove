@@ -1,6 +1,5 @@
 import base64
 import csv
-import hashlib
 import hmac
 import io
 import json
@@ -37,13 +36,7 @@ OwnershipType = Literal[OWNERSHIP_TYPES]
 
 
 class Login(BaseModel):
-    name: Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True, min_length=1, max_length=100)]
-    password: Annotated[str, StringConstraints(max_length=200)]
-
-
-class Signup(Login):
-    password: Annotated[str, StringConstraints(min_length=12, max_length=200)]
-    library_password: str
+    password: str
 
 
 class Ownership(BaseModel):
@@ -130,11 +123,8 @@ app = FastAPI(title="Trove", lifespan=lifespan)
 
 
 def _token_hash(token):
-    return hashlib.sha256(token.encode()).digest()
-
-
-def _password_hash(password, salt):
-    return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+    # Keyed with the password, so changing it signs every browser out.
+    return hmac.digest(PASSWORD.encode(), token.encode(), "sha256")
 
 
 def signed_in(token):
@@ -147,7 +137,7 @@ def signed_in(token):
 async def require_login(request, call_next):
     # The interface itself holds nothing private, and shows the sign-in page.
     path = request.scope["path"]
-    public = path in ("/", "/index.html", "/api/login", "/api/signup") or path.startswith("/assets/")
+    public = path in ("/", "/index.html", "/api/login") or path.startswith("/assets/")
     if PASSWORD and not public and not await run_in_threadpool(signed_in, request.cookies.get("session", "")):
         return JSONResponse({"detail": "Sign in to open the library."}, 401)
     # Browsers attach the session to requests from other sites too, so those may not change anything.
@@ -165,36 +155,15 @@ def found(ok):
         raise HTTPException(404, "Not found. It may have been deleted.")
 
 
-def start_session(c, response, name):
-    token = secrets.token_urlsafe(32)
-    insert(c, "sessions", {"hash": _token_hash(token), "account": name, "created_at": now()})
-    response.set_cookie("session", token, max_age=int(SIGNED_IN.total_seconds()), httponly=True, samesite="lax", secure=bool(PUBLIC_HOSTS))
-
-
-@app.post("/api/signup", status_code=204)
-def signup(body: Signup, response: Response):
-    """Needs the library password, so strangers cannot join. An existing name gets the new password and is signed out elsewhere."""
-    if not PASSWORD or not hmac.compare_digest(body.library_password.encode(), PASSWORD.encode()):
-        raise HTTPException(403, "The library password is not right. It is the APP_PASSWORD set on the server.")
-    salt = secrets.token_bytes(16)
-    hashed = _password_hash(body.password, salt)
-    with db(write=True) as c:
-        c.execute("DELETE FROM accounts WHERE name=?", (body.name,))
-        insert(c, "accounts", {"name": body.name, "salt": salt, "hash": hashed})
-        start_session(c, response, body.name)
-
-
-# shortcut: no limit on attempts, add one if passwords may ever be shorter than 12 characters
+# shortcut: no limit on attempts, add one if the password is ever short enough to guess
 @app.post("/api/login", status_code=204)
 def login(body: Login, response: Response):
-    with db() as c:
-        account = c.execute("SELECT * FROM accounts WHERE name=?", (body.name,)).fetchone()
-    # An unknown name takes as long as a wrong password, so names cannot be found out.
-    given = _password_hash(body.password, account["salt"] if account else b"")
-    if not hmac.compare_digest(given, account["hash"] if account else b""):
-        raise HTTPException(401, "The name or password is not right.")
+    if not hmac.compare_digest(body.password.encode(), PASSWORD.encode()):
+        raise HTTPException(401, "The password is not right.")
+    token = secrets.token_urlsafe(32)
     with db(write=True) as c:
-        start_session(c, response, body.name)
+        insert(c, "sessions", {"hash": _token_hash(token), "created_at": now()})
+    response.set_cookie("session", token, max_age=int(SIGNED_IN.total_seconds()), httponly=True, samesite="lax", secure=bool(PUBLIC_HOSTS))
 
 
 @app.post("/api/logout", status_code=204)

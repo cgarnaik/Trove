@@ -220,15 +220,15 @@ def test_password_guards_every_page(api, monkeypatch):
     def closed():
         return all(api.get(p).status_code == 401 for p in ("/api/games", "/api/export.json", "/api/covers/x", "/docs", "/openapi.json"))
 
-    def signup(**changes):
-        return api.post("/api/signup", json={"name": "Me", "password": "my own password", "library_password": "correct hörse battery"} | changes)
+    def login(password="correct hörse battery"):
+        return api.post("/api/login", json={"password": password})
 
     assert closed() and api.get("/").status_code != 401
     api.cookies.set("session", "made up")
     assert closed()
     api.cookies.clear()
-    assert signup(library_password="wrong").status_code == 403 and signup(password="short").status_code == 422 and closed()
-    r = signup()
+    assert login("wrong").status_code == login("").status_code == 401 and closed()
+    r = login()
     assert r.status_code == 204 and "HttpOnly" in r.headers["set-cookie"] and "Max-Age=34560000" in r.headers["set-cookie"]
     assert api.get("/api/games").status_code == 200
     r = api.post("/api/games", json={"title": "Tetris"}, headers={"Sec-Fetch-Site": "cross-site"})
@@ -240,21 +240,28 @@ def test_password_guards_every_page(api, monkeypatch):
     api.cookies.set("session", old)
     assert closed()  # the session itself ended, not only the cookie
     api.cookies.clear()
-    for name, password in (("me", "wrong"), ("nobody", "my own password")):
-        assert api.post("/api/login", json={"name": name, "password": password}).status_code == 401
-    assert api.post("/api/login", json={"name": " ME ", "password": "my own password"}).status_code == 204
-    other = api.cookies["session"]
+    login()
+    monkeypatch.setattr(app_module, "PASSWORD", "a new password")
+    assert closed()  # a new password signs every browser out
     api.cookies.clear()
-    assert signup(password="another password").status_code == 204 and len(api.get("/api/games").json()) == 1
-    api.cookies.clear()
-    api.cookies.set("session", other)
-    assert closed()  # a new password signs the other browsers out
-    api.cookies.clear()
-    assert api.post("/api/login", json={"name": "me", "password": "my own password"}).status_code == 401
-    assert api.post("/api/login", json={"name": "me", "password": "another password"}).status_code == 204
+    login("a new password")
+    assert not closed()
     with db_module.db(write=True) as c:
         c.execute("UPDATE sessions SET created_at='2020-01-01T00:00:00.000Z'")
     assert closed()
+
+
+def test_signing_in_works_after_accounts_were_removed(api, monkeypatch):
+    monkeypatch.setattr(app_module, "PASSWORD", "correct horse battery")
+    with db_module.db(write=True) as c:
+        c.execute("DROP TABLE sessions")
+        c.execute("CREATE TABLE accounts (name TEXT PRIMARY KEY)")
+        c.execute("CREATE TABLE sessions (hash BLOB PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(name), created_at TEXT NOT NULL)")
+        c.execute("INSERT INTO accounts VALUES ('me')")
+        c.execute("INSERT INTO sessions VALUES (x'00', 'me', '2026-12-29')")
+    db_module.init()
+    assert api.post("/api/login", json={"password": "correct horse battery"}).status_code == 204
+    assert api.get("/api/games").status_code == 200
 
 
 @pytest.mark.parametrize("env,hosts,problem", [

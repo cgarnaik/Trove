@@ -125,9 +125,8 @@ This lets you open Trove from your phone or any computer. Railway may charge for
 3. Attach a volume to the service with the mount path `/data`. The library lives there.
 4. Under Settings, Networking, choose **Generate Domain**. If it asks for a port, use 8000. Then redeploy.
 
-Open the site, choose **Sign up**, pick a name and a password, and enter `APP_PASSWORD` as the library password. After that the
-browser stays signed in for 400 days, or until you sign out under Settings. Everyone who signs up shares the same library. If you
-forget your password, sign up again with the same name. Changing `APP_PASSWORD` does not sign anyone out. For your own domain, also set
+Open the site and sign in with `APP_PASSWORD`. The browser stays signed in for 400 days, or until you sign out under Settings.
+Changing `APP_PASSWORD` signs every browser out. For your own domain, also set
 `ALLOWED_HOSTS` to it. Trove refuses to start online without a password or a volume; the deploy log says which.
 
 The online library starts empty. To move yours, export the JSON backup on your computer and import it online. The two do not

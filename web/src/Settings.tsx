@@ -64,13 +64,13 @@ export function Settings({ games, onChange }: { games: Game[]; onChange: () => P
           </form>
         </section>
       </div>
-      {localStorage.account && (
+      {localStorage.signedIn && (
         <section className="card">
-          <h3>Account</h3>
-          <p>Signed in as {localStorage.account}. This browser stays signed in until you sign out.</p>
+          <h3>Sign out</h3>
+          <p>This browser stays signed in until you sign out.</p>
           <button disabled={busy} onClick={() => run(async () => {
             await api('POST', '/logout')
-            localStorage.removeItem('account')
+            localStorage.removeItem('signedIn')
             location.reload()
           })}>Sign out</button>
         </section>
