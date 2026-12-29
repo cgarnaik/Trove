@@ -190,8 +190,8 @@ function Review({ id, onAdded }: { id: string; onAdded: () => void }) {
       <Pager pages={list} noun="items" />
       {searching && (
         <Dialog title={`Match “${searching.title}”`} onClose={() => setSearching(undefined)}>
-          <GameSearch initial={searching.title} play={isPlay(searching.data.store)} onPick={(title, meta) => {
-            patch(searching, { metadata_id: meta?.metadata_id ?? null, state: 'confirmed', ...(meta ? {} : { title }) })
+          <GameSearch initial={searching.title} play={isPlay(searching.data.store)} onPick={(title, meta, website) => {
+            patch(searching, { metadata_id: meta?.metadata_id ?? null, state: 'confirmed', ...(meta ? {} : { title }), ...(website && { website }) })
             setSearching(undefined)
           }} />
         </Dialog>
@@ -214,6 +214,7 @@ function Row({ row, details, metadata, busy, patch, onPicture, onSearch }: {
       <div className="detected">
         <strong>{row.title}</strong>
         <small>{copy.filter(Boolean).join(' · ') || 'No store set'}</small>
+        {d.website && <small><a href={d.website} target="_blank" rel="noreferrer">Store link saved</a></small>}
         {row.note && <small className="warn">{row.note}</small>}
       </div>
       {open ? (

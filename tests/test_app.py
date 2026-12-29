@@ -869,3 +869,33 @@ def test_a_game_from_play_and_steam_is_one_game_and_an_app_is_not(api):
     assert [(g["title"], len(g["ownerships"])) for g in games] == [("Prey", 2)]
     api.post("/api/games", json={"title": "Prey", "kind": "app"})
     assert len(api.get("/api/games").json()) == 2
+
+
+def test_store_links_are_saved_even_when_the_store_removed_the_item(api, monkeypatch):
+    gone = "https://play.google.com/store/apps/details?id=com.gone&hl=en_IN"
+    monkeypatch.setattr(play, "search", lambda name, limit=4: [] if "com.gone" in name else play_search(name))
+    assert api.get("/api/search", params={"q": gone}).json() == []
+    assert api.get("/api/search", params={"q": "https://store.steampowered.com/app/1/Cyberpunk/"}).json()[0]["metadata_id"] == "steam:1"
+    assert api.get("/api/search", params={"q": "https://example.com/prey"}).json() == []
+
+    id = api.post("/api/imports", data={"text": "Gone Game", "store": "Google Play", "account": "a"}).json()["id"]
+    row = wait(api, id)["rows"][0]
+    url = f"/api/import-rows/{row['id']}"
+    assert api.patch(url, json={"website": "javascript:alert(1)"}).status_code == 422
+    assert api.patch(url, json={"metadata_id": None, "title": "Gone Game", "state": "confirmed", "website": gone}).status_code == 204
+    assert api.post(f"/api/imports/{id}/commit").json() == {"added": 1}
+    assert api.get("/api/games").json()[0]["website"] == gone
+    api.post("/api/games", json={"title": "By hand", "status": "wishlist", "website": gone})
+    assert next(g for g in api.get("/api/games").json() if g["title"] == "By hand")["website"] == gone
+
+
+def test_linking_a_saved_game_keeps_its_name_and_the_chosen_picture(api):
+    api.get("/api/search", params={"q": "cyberpunk"})
+    ids = [api.post("/api/games", json={"title": t, "status": "wishlist"}).json()["id"] for t in ("My Cyberpunk", "Other")]
+    api.patch(f"/api/games/{ids[0]}", json={"cover_url": "https://x/mine.jpg"})
+    game = lambda: next(g for g in api.get("/api/games").json() if g["id"] == ids[0])
+    link = lambda id, **body: api.post(f"/api/games/{id}/link", json={"metadata_id": "steam:1", **body}).status_code
+    assert link(ids[0], keep_picture=True) == 204
+    assert (game()["title"], game()["cover_url"], game()["genres"]) == ("My Cyberpunk", "https://x/mine.jpg", ["RPG"])
+    assert link(ids[0]) == 204 and game()["cover_url"] == "https://x/c.jpg"
+    assert link(ids[1]) == 409 and link("nope") == 404

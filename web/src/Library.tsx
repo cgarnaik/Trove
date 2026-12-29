@@ -2,13 +2,22 @@ import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from '
 import { useAction } from './GameDialogs'
 import { api, day, isEpic, isMobile, KINDS, money, STATUSES, statusesOf, TYPES, year, type Game, type Kind, type Ownership, type Status } from './api'
 
-const SORTS: Record<string, (a: Game, b: Game) => number> = {
-  'Recently added': (a, b) => b.added_at.localeCompare(a.added_at),
-  Name: (a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }),
-  'Release date': (a, b) => (b.release_date ?? '').localeCompare(a.release_date ?? ''),
-  'Purchase date': (a, b) => lastBought(b).localeCompare(lastBought(a)),
-  'Price paid, high to low': (a, b) => paid(b) - paid(a),
-  Category: (a, b) => a.genres[0].localeCompare(b.genres[0]) || a.title.localeCompare(b.title, undefined, { numeric: true }),
+/** What each sort compares, and its order before and after the button beside it is pressed. */
+const SORTS: Record<string, { value: (g: Game) => string | number; down?: boolean; order: [string, string] }> = {
+  'Recently added': { value: (g) => g.added_at, down: true, order: ['Newest first', 'Oldest first'] },
+  Name: { value: (g) => g.title, order: ['A to Z', 'Z to A'] },
+  'Release date': { value: (g) => g.release_date ?? '', down: true, order: ['Newest first', 'Oldest first'] },
+  'Purchase date': { value: (g) => lastBought(g), down: true, order: ['Newest first', 'Oldest first'] },
+  'Price paid': { value: (g) => paid(g), down: true, order: ['High to low', 'Low to high'] },
+  Category: { value: (g) => g.genres[0], order: ['A to Z', 'Z to A'] },
+}
+const { compare } = new Intl.Collator(undefined, { numeric: true })
+const sorter = (sort: string, reversed: boolean) => (a: Game, b: Game) => {
+  const { value, down = false } = SORTS[sort]
+  const [x, y] = [value(a), value(b)]
+  if (x === '' || y === '') return x === y ? 0 : x === '' ? 1 : -1  // without a date it comes last in both orders
+  const order = typeof x === 'number' ? x - (y as number) : compare(x, y as string)
+  return (down !== reversed ? -order : order) || (sort === 'Category' ? compare(a.title, b.title) : 0)
 }
 // shortcut: adds amounts as they are, convert them when prices in several currencies must be compared
 const paid = (g: Game) => g.ownerships.reduce((sum, o) => sum + (o.purchase_price ?? 0), 0)
@@ -184,8 +193,10 @@ export function Library({ kind, games: all, onOpen, onAdd, onChange }: {
   const [genre, setGenre] = useState('')
   const [picture, setPicture] = useState('')
   const [several, setSeveral] = useState('')
+  const [link, setLink] = useState('')
   const [status, setStatus] = useState('')
   const [sort, setSort] = useState('Recently added')
+  const [reversed, setReversed] = useState(false)
 
   const stats = useMemo(() => {
     const owned = games.filter((g) => g.ownerships.length)
@@ -232,14 +243,15 @@ export function Library({ kind, games: all, onOpen, onAdd, onChange }: {
     (!genre || g.genres.includes(genre)) &&
     (!picture || !g.cover_url) &&
     (!several || places(g).length > 1) &&
-    (!status || g.status === status)).sort(SORTS[sort]), [games, query, store, account, platform, cost, genre, picture, several, status, sort])
+    (!link || !g.website) &&
+    (!status || g.status === status)).sort(sorter(sort, reversed)), [games, query, store, account, platform, cost, genre, picture, several, link, status, sort, reversed])
   const noPicture = games.filter((g) => !g.cover_url).length
   // A search lists every copy; browsing shows each game once.
   const tiles = shown.flatMap((g) => {
     const copies = g.ownerships.filter(matches)
     return query.trim() && copies.length ? copies.map((o) => ({ g, copies: [o] })) : [{ g, copies }]
   })
-  const list = usePages(page, tiles, [query, store, account, platform, cost, genre, picture, several, status, sort].join('\n'))
+  const list = usePages(page, tiles, [query, store, account, platform, cost, genre, picture, several, link, status, sort, reversed].join('\n'))
   const devices = useMemo(() => ({
     PC: games.filter((g) => g.ownerships.some(isPC)).length, Mobile: games.filter((g) => g.ownerships.some(isMobile)).length,
     none: games.filter((g) => g.ownerships.some((o) => isEpic(o.store) && !o.platform)).length,
@@ -295,7 +307,7 @@ export function Library({ kind, games: all, onOpen, onAdd, onChange }: {
     [platform && (platform === NO_PLATFORM ? 'Epic platform not set' : `${platform} only`), () => setPlatform('')],
     [cost && label(FREE, cost), () => setCost('')], [genre, () => setGenre('')],
     [status && STATUSES[status as Status], () => setStatus('')], [picture && 'No picture', () => setPicture('')],
-    [several && 'In several stores', () => setSeveral('')],
+    [several && 'In several stores', () => setSeveral('')], [link && 'No link', () => setLink('')],
   ].filter((f): f is [string, () => void] => !!f[0])
   const clear = () => { setStore(''); inUse.forEach(([, reset]) => reset()) }
 
@@ -326,8 +338,11 @@ export function Library({ kind, games: all, onOpen, onAdd, onChange }: {
         </label>
         <button aria-expanded={open} aria-controls="filters" onClick={() => setOpen(!open)}>Filters{inUse.length > 0 && ` (${inUse.length})`}</button>
         <label className="inline">Sort
-          <select value={sort} onChange={(e) => setSort(e.target.value)}>{Object.keys(SORTS).filter((k) => (kind === 'game' || k !== 'Release date') && (kind === 'app' || k !== 'Category')).map((k) => <option key={k}>{k}</option>)}</select>
+          <select value={sort} onChange={(e) => { setSort(e.target.value); setReversed(false) }}>{Object.keys(SORTS).filter((k) => (kind === 'game' || k !== 'Release date') && (kind === 'app' || k !== 'Category')).map((k) => <option key={k}>{k}</option>)}</select>
         </label>
+        <button className="square-button" aria-pressed={reversed} aria-label={`Reverse order, now ${SORTS[sort].order[+reversed]}`} title={SORTS[sort].order[+reversed]} onClick={() => setReversed(!reversed)}>
+          <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M3 16l4 4 4-4M13 6h8M13 12h6M13 18h3" /></svg>
+        </button>
         <ViewSwitch view={view} onChange={setView} />
       </div>
       {kind === 'game' && devices.Mobile + devices.none > 0 && (
@@ -340,12 +355,13 @@ export function Library({ kind, games: all, onOpen, onAdd, onChange }: {
       <Pills label="Store" value={store} onChange={setStore} options={[['', 'All stores'], ...stores]} />
       {open && (
         <div className="filters card" id="filters">
-          {kind === 'app' && <Pills label="Category" value={genre} onChange={setGenre} options={[['', 'All categories'], ...genres]} />}
+          {kind !== 'subscription' && <Pills label={kind === 'game' ? 'Genre' : 'Category'} value={genre} onChange={setGenre} options={[['', kind === 'game' ? 'All genres' : 'All categories'], ...genres]} />}
           <Pick label="Account" value={account} onChange={setAccount} options={[['', 'All accounts'], ...accounts, [NO_ACCOUNT, 'No account set']]} />
           <Pick label="Free or paid" value={cost} onChange={setCost} options={FREE} />
-          {kind !== 'app' && <Pick label={kind === 'game' ? 'Genre' : 'Category'} value={genre} onChange={setGenre} options={[['', kind === 'game' ? 'All genres' : 'All categories'], ...genres]} />}
+          {kind === 'subscription' && <Pick label="Category" value={genre} onChange={setGenre} options={[['', 'All categories'], ...genres]} />}
           <Pick label="Status" value={status} onChange={setStatus} options={[['', 'Any status'], ...statusesOf(kind)]} />
           <Pick label="Picture" value={picture} onChange={setPicture} options={[['', 'Any'], ['none', 'No picture']]} />
+          <Pick label="Store link" value={link} onChange={setLink} options={[['', 'Any'], ['none', `No link (${games.filter((g) => !g.website).length})`]]} />
           {kind !== 'subscription' && <Pick label="Owned in" value={several} onChange={setSeveral} options={[['', 'Any number of stores'], ['several', `Several stores (${games.filter((g) => places(g).length > 1).length})`]]} />}
         </div>
       )}

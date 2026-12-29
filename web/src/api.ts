@@ -69,7 +69,7 @@ export type ImportRow = {
   metadata_id: string | null
   candidates: string[]
   note: string
-  data: Own & { source: string; kind?: Kind; cover_url?: string }
+  data: Own & { source: string; kind?: Kind; cover_url?: string; website?: string }
 }
 export type ImportSummary = { id: string; name: string; created_at: string; counts: Partial<Record<RowState, number>>; sources: Source[] }
 export type Source = { store: string; account: string; latest_date: string | null; latest_title: string }

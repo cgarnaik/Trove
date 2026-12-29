@@ -75,6 +75,16 @@ def search_play(title):
     return list(metas.values())
 
 
+def from_link(url):
+    """The item of a Google Play or Steam link. Nothing for other links, and for items the store no longer lists."""
+    steam_id = re.search(r"store\.steampowered\.com/app/(\d{1,10})", url)
+    if steam_id:
+        found = provider.details([f"steam:{steam_id[1]}"])
+        _remember({m["metadata_id"]: m for m in found})
+        return found
+    return search_play(url) if "play.google.com/" in url else []
+
+
 def search(title):
     full, base = _search(title)
     metas = {m["metadata_id"]: m for m in full + base}
@@ -457,6 +467,18 @@ def add(c, title, metadata_id, own, personal, source, game=None):
     return game_id
 
 
+def link(c, game_id, meta, keep_picture):
+    """Matches a saved item to its store page. Its name stays."""
+    game = c.execute("SELECT metadata_id FROM games WHERE id=?", (game_id,)).fetchone()
+    # What an earlier match left behind belongs to that match; otherwise nothing is emptied.
+    fields = {f: meta[f] for f in GAME_FIELDS if f != "title" and f in meta and (meta[f] or game["metadata_id"])}
+    if keep_picture or not fields.get("cover_url"):
+        fields.pop("cover_url", None)
+    else:
+        c.execute("DELETE FROM covers WHERE game_id=?", (game_id,))
+    update(c, "games", game_id, fields)
+
+
 def save_cover(c, game_id, jpeg):
     c.execute("INSERT OR REPLACE INTO covers VALUES (?,?)", (game_id, jpeg))
     # The time in the address makes browsers load a replaced picture.
@@ -571,6 +593,8 @@ def commit(c, import_id):
             c.execute("DELETE FROM covers WHERE game_id=?", (game_id,))
         elif picture:
             save_cover(c, game_id, base64.b64decode(picture.partition(",")[2]))
+        if d.get("website"):
+            update(c, "games", game_id, {"website": d["website"]})
         update(c, "import_rows", r["id"], {"state": "added"})
     return len(rows)
 

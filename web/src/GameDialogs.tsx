@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { api, ApiError, day, isEpic, KINDS, money, statusesOf, TYPES, year, type Game, type Kind, type Meta, type Own, type Ownership, type Status } from './api'
+import { api, ApiError, day, isEpic, isMobile, KINDS, money, statusesOf, TYPES, year, type Game, type Kind, type Meta, type Own, type Ownership, type Status } from './api'
 import { Cover } from './Library'
 
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
@@ -101,8 +101,10 @@ export function readOwnership(form: HTMLFormElement): Own {
   }
 }
 
-/** Searches by name. onPick gets null when the user keeps the typed name without a match. */
-export function GameSearch({ initial = '', play = false, onPick }: { initial?: string; play?: boolean; onPick: (title: string, m: Meta | null) => void }) {
+const isLink = (s: string) => /^https?:/i.test(s.trim())
+
+/** Searches by name or store link. onPick gets null when the user keeps the typed name without a match, and the link when only that could be used. */
+export function GameSearch({ initial = '', play = false, onPick }: { initial?: string; play?: boolean; onPick: (title: string, m: Meta | null, link?: string) => void }) {
   const [query, setQuery] = useState(initial)
   const [results, setResults] = useState<Meta[]>()
   const { error, busy, run } = useAction()
@@ -114,11 +116,11 @@ export function GameSearch({ initial = '', play = false, onPick }: { initial?: s
   return (
     <>
       <form className="search" onSubmit={submit}>
-        <label className="grow">{play ? 'Name or Google Play link' : 'Name'}<input autoFocus required maxLength={300} value={query} onChange={(e) => setQuery(e.target.value)} /></label>
+        <label className="grow">{play ? 'Name or Google Play link' : 'Name or store link'}<input autoFocus required maxLength={2000} value={query} onChange={(e) => setQuery(e.target.value)} /></label>
         <button className="primary" disabled={busy}>{busy ? 'Searching…' : 'Search'}</button>
       </form>
       {error && <p className="error" role="alert">{error}</p>}
-      {results && !results.length && <p>No match found. {play ? 'It is searched on Google Play.' : 'Console-only games are often missing from the search.'}</p>}
+      {results && !results.length && !isLink(query) && <p>No match found. {play ? 'It is searched on Google Play.' : 'Console-only games are often missing from the search.'}</p>}
       <ul className="results">
         {results?.map((m) => (
           <li key={m.metadata_id}>
@@ -126,7 +128,16 @@ export function GameSearch({ initial = '', play = false, onPick }: { initial?: s
           </li>
         ))}
       </ul>
-      {query.trim() && !/^https?:/.test(query.trim()) && (results || error) && <button onClick={() => onPick(query.trim(), null)}>Use “{query.trim()}” without a match</button>}
+      {/^https:/i.test(query.trim()) && (results?.length === 0 || error) && (
+        <form className="panel" onSubmit={(e) => { e.preventDefault(); onPick(String(new FormData(e.currentTarget).get('name')).trim(), null, query.trim()) }}>
+          <p>No details could be read from this link. The store may have removed the item. You can still save the link with a name.</p>
+          <div className="search">
+            <label className="grow">Name<input name="name" required pattern=".*\S.*" maxLength={300} defaultValue={isLink(initial) ? '' : initial} /></label>
+            <button className="primary">Save this link</button>
+          </div>
+        </form>
+      )}
+      {query.trim() && !isLink(query) && (results || error) && <button onClick={() => onPick(query.trim(), null)}>Use “{query.trim()}” without a match</button>}
     </>
   )
 }
@@ -203,7 +214,7 @@ const starter = (kind: Kind, play: boolean): Partial<Own> => ({
 })
 
 export function AddGame({ initial, onClose, onChange }: { initial: Kind; onClose: () => void; onChange: () => void }) {
-  const [picked, setPicked] = useState<{ title: string; meta: Meta | null }>()
+  const [picked, setPicked] = useState<{ title: string; meta: Meta | null; website?: string }>()
   const [kind, setKind] = useState(initial)
   const [play, setPlay] = useState(false)
   const [status, setStatus] = useState<Status>(initial === 'subscription' ? 'active' : 'owned')
@@ -225,7 +236,7 @@ export function AddGame({ initial, onClose, onChange }: { initial: Kind; onClose
         ) : (
           <>
             {kind === 'game' && <label className="check"><input type="checkbox" checked={play} onChange={(e) => setPlay(e.target.checked)} /> Mobile game, search Google Play</label>}
-            <GameSearch key={`${kind}${play}`} play={kind === 'app' || play} onPick={(title, meta) => setPicked({ title, meta })} />
+            <GameSearch key={`${kind}${play}`} play={kind === 'app' || play} onPick={(title, meta, website) => setPicked({ title, meta, website })} />
           </>
         )}
         <form className="panel" onSubmit={(e) => {
@@ -257,7 +268,7 @@ export function AddGame({ initial, onClose, onChange }: { initial: Kind; onClose
     run(async () => {
       try {
         await api('POST', '/games', {
-          title: picked.title, metadata_id: picked.meta?.metadata_id ?? null, kind, status, ownership, allow_duplicate: repeat,
+          title: picked.title, metadata_id: picked.meta?.metadata_id ?? null, kind, status, ownership, allow_duplicate: repeat, website: picked.website,
         })
       } catch (e) {
         if (e instanceof ApiError && e.status === 409 && ownership) setRepeat(true)
@@ -288,6 +299,8 @@ export function AddGame({ initial, onClose, onChange }: { initial: Kind; onClose
 
 export function GameDetails({ game, onClose, onChange }: { game: Game; onClose: () => void; onChange: () => Promise<void> }) {
   const [editing, setEditing] = useState<string>()
+  const [panel, setPanel] = useState<'picture' | 'link'>()
+  const [linked, setLinked] = useState<Meta>()
   const { kind } = game
   const paid = kind === 'subscription'
   const { error, busy, run } = useAction()
@@ -320,6 +333,9 @@ export function GameDetails({ game, onClose, onChange }: { game: Game; onClose: 
   const move = (to: Kind) => act('PATCH', `/games/${game.id}`, {
     kind: to, status: statusesOf(to).some(([s]) => s === game.status) ? game.status : to === 'subscription' ? 'active' : 'owned',
   }, onClose)
+  const show = (p: typeof panel) => { setLinked(undefined); setPanel(panel === p ? undefined : p) }
+  const link = (m: Meta, keep_picture: boolean) =>
+    act('POST', `/games/${game.id}/link`, { metadata_id: m.metadata_id, keep_picture }, () => show(undefined))
   const facts = [
     ['Released', game.release_date], ['Developer', game.developers.join(', ')], ['Publisher', game.publishers.join(', ')],
     ['Genres', game.genres.join(', ')], ['Platforms', game.platforms.join(', ')],
@@ -327,21 +343,49 @@ export function GameDetails({ game, onClose, onChange }: { game: Game; onClose: 
 
   return (
     <Dialog title={game.title} onClose={onClose}>
-      <p className="actions">
-        {(Object.keys(KINDS) as Kind[]).filter((k) => k !== kind).map((k) => (
-          <button key={k} disabled={busy} onClick={() => move(k)}>Move to {k === 'game' ? 'Games' : KINDS[k].title}</button>
-        ))}
-      </p>
-      {game.background_url && <img className="hero" src={game.background_url} alt="" />}
-      {game.description && <p>{game.description}</p>}
-      <dl className="facts">{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-      {game.website && <p><a href={game.website} target="_blank" rel="noreferrer">Open store page</a></p>}
-      {error && <p className="error" role="alert">{error}</p>}
-
-      <div className="picture">
+      <div className="overview">
         <Cover game={game} />
-        <PictureField path={`/games/${game.id}`} title={game.title} picture={game.cover_url} onChange={onChange} />
+        <div>
+          {game.description && <p>{game.description}</p>}
+          <dl className="facts">{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+          <p className="actions">
+            {game.website ? <a className="button primary" href={game.website} target="_blank" rel="noreferrer">Open store</a>
+              : <button className="primary" aria-expanded={panel === 'link'} onClick={() => show('link')}>Update link</button>}
+            <button aria-expanded={panel === 'picture'} onClick={() => show('picture')}>
+              <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4ZM13 7l4 4" /></svg>Edit image
+            </button>
+            {(Object.keys(KINDS) as Kind[]).filter((k) => k !== kind).map((k) => (
+              <button key={k} disabled={busy} onClick={() => move(k)}>Move to {k === 'game' ? 'Games' : KINDS[k].title}</button>
+            ))}
+          </p>
+        </div>
       </div>
+      {error && <p className="error" role="alert">{error}</p>}
+      {panel === 'picture' && (
+        <div className="panel">
+          <PictureField path={`/games/${game.id}`} title={game.title} picture={game.cover_url} onChange={onChange} />
+          {game.website && <p className="actions"><button onClick={() => show('link')}>Change store link</button></p>}
+        </div>
+      )}
+      {panel === 'link' && !linked && (
+        <div className="panel">
+          <GameSearch initial={game.title} play={kind !== 'game' || game.ownerships.some(isMobile)} onPick={(_, meta, website) => {
+            if (!meta) return website ? act('PATCH', `/games/${game.id}`, { website }, () => show(undefined)) : show(undefined)
+            if (game.cover_url && meta.cover_url && game.cover_url !== meta.cover_url) setLinked(meta)
+            else link(meta, false)
+          }} />
+        </div>
+      )}
+      {linked && (
+        <div className="panel">
+          <h3>Which picture do you want?</h3>
+          <div className="choices">
+            <button className="tile" disabled={busy} onClick={() => link(linked, true)}><Cover game={game} /><strong>Keep my picture</strong></button>
+            <button className="tile" disabled={busy} onClick={() => link(linked, false)}><Cover game={linked} /><strong>Use the one from the link</strong></button>
+          </div>
+        </div>
+      )}
+      {game.background_url && <img className="hero" src={game.background_url} alt="" />}
 
       <h3>{paid ? 'Payments' : 'Copies you own'}</h3>
       {!game.ownerships.length && <p>None yet.</p>}

@@ -100,7 +100,7 @@ status, rating, hours played, favorite, notes.
   skipped.
 - **Google Play:** each order is looked up to tell games from apps. A name that Google Play
   does not know waits for review, unless it can only be an app, such as a watch face or an icon pack. For an app with a new name,
-  press **Search** and paste its Google Play link. All
+  press **Search** and paste its Google Play link. A link to an item the store has removed is saved with the name you give. All
   payments for a subscription are kept under one tile.
 - **Free or Paid:** **Free** means free for everyone, such as Valorant. A paid game you claimed for 0 is **Paid**, at a price of 0.
 - **Epic on PC or mobile:** Epic's history does not say which, so claim dates are compared with a list of mobile giveaways.
@@ -110,7 +110,8 @@ status, rating, hours played, favorite, notes.
 
 They come from Steam, and from Google Play for apps and subscriptions. What is still missing is looked up on Wikipedia, Wikidata
 and Apple's App Store. **Re-sync** tries again for incomplete items and never replaces what is there. If nothing is found, open
-the item and choose a file, search for an image or paste an image link. **Picture** does the same for a game you are importing.
+the item, press **Edit image**, and choose a file, search for an image or paste an image link. **Update link** connects an item that has
+no store page; the **No link** filter lists them. **Picture** does the same for a game you are importing.
 
 ## Your data and privacy
 

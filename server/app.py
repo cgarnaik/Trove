@@ -30,7 +30,7 @@ MAX_UPLOAD = 25 * 1024 * 1024
 SIGNED_IN = timedelta(days=400)  # the longest a browser keeps a cookie
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
 Short = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
-PictureLink = Annotated[str, StringConstraints(pattern="^https://|^$", max_length=2000)]
+Link = Annotated[str, StringConstraints(pattern="^https://|^$", max_length=2000)]
 Status = Literal[STATUSES]
 Kind = Literal[KINDS]
 OwnershipType = Literal[OWNERSHIP_TYPES]
@@ -75,11 +75,18 @@ class NewGame(BaseModel):
     status: Status = "owned"
     ownership: Ownership | None = None
     allow_duplicate: bool = False
+    website: Link = ""
+
+
+class GameLink(BaseModel):
+    metadata_id: str
+    keep_picture: bool = False
 
 
 class GamePatch(BaseModel):
     title: Title = None
-    cover_url: PictureLink = None
+    website: Link = None
+    cover_url: Link = None
     kind: Kind = None
     status: Status = None
     rating: int | None = Field(None, ge=1, le=10)
@@ -93,9 +100,10 @@ class RowPatch(BaseModel):
     metadata_id: str | None = None
     state: Literal["confirmed", "skipped", "review"] = None
     keep_duplicate: bool = None
+    website: Link = None
     platform: Short = None
     kind: Kind = None
-    cover_url: PictureLink = None
+    cover_url: Link = None
     ownership: Ownership = None
 
 
@@ -184,6 +192,8 @@ def games():
 @app.get("/api/search")
 def search(q: str, play: bool = False):
     try:
+        if q.strip().startswith(("https://", "http://")):
+            return library.from_link(q)
         return (library.search_play if play else library.search)(q) if q.strip() else []
     except (OSError, ValueError, KeyError):
         raise HTTPException(502, "Search is unavailable. Check your connection, or add it without a match.")
@@ -209,6 +219,8 @@ def add_game(body: NewGame):
         if existing and not body.allow_duplicate and (not own or library.is_owned(c, existing, own | {"kind": body.kind})):
             raise HTTPException(409, f"{title} is already in your library.")
         id = library.add(c, body.title, body.metadata_id, own, {"status": body.status, "kind": body.kind}, "manual")
+        if body.website:
+            update(c, "games", id, {"website": body.website})
     library.sync()
     return {"id": id}
 
@@ -220,6 +232,18 @@ def edit_game(id: str, body: GamePatch):
         found(update(c, "games", id, changes))
         if "cover_url" in changes:
             c.execute("DELETE FROM covers WHERE game_id=?", (id,))
+
+
+@app.post("/api/games/{id}/link", status_code=204)
+def link_game(id: str, body: GameLink):
+    with db(write=True) as c:
+        found(c.execute("SELECT 1 FROM games WHERE id=?", (id,)).fetchone())
+        meta = c.execute("SELECT json FROM metadata WHERE id=?", (body.metadata_id,)).fetchone()
+        found(meta)
+        other = c.execute("SELECT title FROM games WHERE metadata_id=? AND id<>?", (body.metadata_id, id)).fetchone()
+        if other:
+            raise HTTPException(409, f"This link already belongs to {other['title']} in your library.")
+        library.link(c, id, json.loads(meta["json"]), body.keep_picture)
 
 
 def read_picture(file):
@@ -413,6 +437,8 @@ def edit_row(id: str, body: RowPatch):
         own["kind"] = changes.pop("kind")
     if "cover_url" in changes:
         own["cover_url"] = changes.pop("cover_url")
+    if "website" in changes:
+        own["website"] = changes.pop("website")
     with db(write=True) as c:
         row = c.execute("SELECT * FROM import_rows WHERE id=?", (id,)).fetchone()
         found(row)
@@ -429,6 +455,7 @@ def edit_row(id: str, body: RowPatch):
         data = json.loads(row["data"])
         if "metadata_id" in changes or "title" in changes:
             data.pop("game", None)  # the backup's own metadata no longer describes this row
+            data.pop("website", None)
         if own.get("platform") and data.pop("ask_platform", None) == "only":
             changes = {"state": "confirmed", "note": ""} | changes
         changes["data"] = data | own
