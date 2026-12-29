@@ -82,6 +82,30 @@ def search(title):
     return list(metas.values())
 
 
+def pictures(title):
+    """[{title, cover_url}] to choose from. A source that is down is left out, unless all are."""
+    def wikipedia(title):
+        return [m | {"title": name} for name, m in art.from_wikipedia(art.names(title, without_edition(title))).items()]
+
+    def google_play(title):
+        # Google fills its results with popular apps that have nothing to do with the name.
+        words = set(norm(title).split()) - {"the", "of", "and", "a", "in", "for"}
+        return [m for m in search_play(title) if words & set(norm(m["title"]).split())]
+
+    def ask(source):
+        try:
+            return source(title)
+        except (OSError, ValueError, KeyError):
+            return None
+
+    with ThreadPoolExecutor(3) as pool:
+        found = list(pool.map(ask, (search, wikipedia, google_play)))
+    if all(f is None for f in found):
+        raise OSError("no source answered")
+    by_url = {m["cover_url"]: m["title"] for f in found for m in f or [] if (m.get("cover_url") or "").startswith("https://")}
+    return [{"title": t, "cover_url": url} for url, t in by_url.items()]
+
+
 def _classify(title, full, base):
     """(state, candidates best first). Only a single exact name match is confirmed."""
     exact = [m for m in full if norm(m["title"]) == norm(title)]
@@ -397,8 +421,10 @@ def add(c, title, metadata_id, own, personal, source, game=None):
             except ValueError:
                 pass  # the game matters more than a damaged picture
     else:
-        row = c.execute("SELECT metadata_id, status FROM games WHERE id=?", (game_id,)).fetchone()
+        row = c.execute("SELECT metadata_id, status, cover_url FROM games WHERE id=?", (game_id,)).fetchone()
         if metadata_id and not row["metadata_id"]:
+            if row["cover_url"]:  # it may have been chosen by hand
+                fields.pop("cover_url", None)
             update(c, "games", game_id, fields)
         if own and row["status"] == "wishlist":
             update(c, "games", game_id, {"status": "owned"})
@@ -523,7 +549,13 @@ def commit(c, import_id):
             d["ownership_type"] = "subscription"
         personal = {"kind": kind, "status": status, "rating": d["rating"], "hours_played": d["hours_played"],
                     "favorite": int(d["favorite"]), "notes": d["notes"]}
-        add(c, r["title"], r["metadata_id"], d if d["owned"] else None, personal, d["source"], d.get("game"))
+        game_id = add(c, r["title"], r["metadata_id"], d if d["owned"] else None, personal, d["source"], d.get("game"))
+        picture = d.get("cover_url") or ""
+        if picture.startswith("https://"):
+            update(c, "games", game_id, {"cover_url": picture})
+            c.execute("DELETE FROM covers WHERE game_id=?", (game_id,))
+        elif picture:
+            save_cover(c, game_id, base64.b64decode(picture.partition(",")[2]))
         update(c, "import_rows", r["id"], {"state": "added"})
     return len(rows)
 

@@ -20,7 +20,8 @@ history or purchase emails, and Trove reads them.
 ## What it does
 
 - **Games, Apps and Subscriptions**, each in its own section. Move an item to another section with one click.
-- **One tile per game.** Copies on other stores and accounts are kept inside it, each with its date and price.
+- **One tile per game.** Copies on other stores and accounts are kept inside it, each with its date and price. The tile names the
+  stores, and a filter shows what you own in several.
 - **Import** from order histories, purchase emails, plain lists, CSV, Excel, JSON, TXT and screenshots. Duplicates are caught.
 - **Pictures and details** such as release date, genre and developer are found for you. You can also upload your own picture.
 - **Search and filter** by store, account, device and more, in Grid, List or Details view.
@@ -106,7 +107,7 @@ status, rating, hours played, favorite, notes.
 
 They come from Steam, and from Google Play for apps and subscriptions. What is still missing is looked up on Wikipedia, Wikidata
 and Apple's App Store. **Re-sync** tries again for incomplete items and never replaces what is there. If nothing is found, open
-the item and upload a picture.
+the item and choose a file, search for an image or paste an image link. **Picture** does the same for a game you are importing.
 
 ## Your data and privacy
 

@@ -131,6 +131,71 @@ export function GameSearch({ initial = '', play = false, onPick }: { initial?: s
   )
 }
 
+const loads = (url: string) => new Promise<void>((resolve, reject) => {
+  const i = new Image()
+  i.onload = () => resolve()
+  i.onerror = () => reject(new Error('No picture was found at this link. Copy the address of the picture itself, not of its page.'))
+  i.src = url
+})
+
+/** Sets the picture of a game or an import row from a file, a search or a link. */
+export function PictureField({ path, title, picture, onChange }: { path: string; title: string; picture?: string | null; onChange: () => Promise<void> }) {
+  const [results, setResults] = useState<Pick<Meta, 'title' | 'cover_url'>[]>()
+  const { error, busy, run } = useAction()
+  // An uploaded picture has no address of its own to edit.
+  const link = picture?.startsWith('https://') ? picture : ''
+  const use = (cover_url: string) => run(async () => {
+    if (cover_url) await loads(cover_url)
+    await api('PATCH', path, { cover_url })
+    await onChange()
+    setResults(undefined)
+  })
+  return (
+    <div className="picture-field">
+      <label>Choose a file
+        <input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" disabled={busy} onChange={(e) => {
+          const input = e.currentTarget
+          if (!input.files?.[0]) return
+          const form = new FormData()
+          form.set('file', input.files[0])
+          run(async () => {
+            await api('POST', `${path}/cover`, form)
+            await onChange()
+            input.value = ''
+          })
+        }} />
+        <small>JPG, PNG, WEBP or GIF. Tall pictures, 600 by 900, fit best.</small>
+      </label>
+      <form className="search" onSubmit={(e) => {
+        e.preventDefault()
+        const q = String(new FormData(e.currentTarget).get('q'))
+        setResults(undefined)
+        run(async () => setResults(await api('GET', `/pictures?q=${encodeURIComponent(q)}`)))
+      }}>
+        <label className="grow">Search for an image<input name="q" type="search" required pattern=".*\S.*" maxLength={300} defaultValue={title} /></label>
+        <button disabled={busy}>Search image</button>
+      </form>
+      {busy && <p role="status">Working…</p>}
+      {results && !results.length && <p role="status">No pictures found. Try a shorter name, or use a link.</p>}
+      {!!results?.length && (
+        <ul className="choices">
+          {results.map((r) => (
+            <li key={r.cover_url}><button className="tile" disabled={busy} aria-label={`Use the picture of ${r.title}`} onClick={() => use(r.cover_url!)}><Cover game={r} /><small>{r.title}</small></button></li>
+          ))}
+        </ul>
+      )}
+      <form className="search" onSubmit={(e) => { e.preventDefault(); use(String(new FormData(e.currentTarget).get('link')).trim()) }}>
+        <label className="grow">Image link
+          <input key={link} name="link" type="url" required={!link} pattern="https://.*" maxLength={2000} title="A link that starts with https://" placeholder="https://…" defaultValue={link} />
+        </label>
+        <button disabled={busy}>Use link</button>
+      </form>
+      {link && <small>To remove this picture, empty the link and press Use link.</small>}
+      {error && <p className="error" role="alert">{error}</p>}
+    </div>
+  )
+}
+
 /** What a new copy starts with. */
 const starter = (kind: Kind, play: boolean): Partial<Own> => ({
   store: kind === 'game' && !play ? '' : 'Google Play', platform: kind === 'game' && !play ? 'PC' : 'Mobile',
@@ -232,13 +297,11 @@ export function GameDetails({ game, onClose, onChange }: { game: Game; onClose: 
       await onChange()
       after?.()
     })
-  // An uploaded picture has no address of its own to edit.
-  const link = game.cover_url?.startsWith('https://') ? game.cover_url : ''
   const save = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>
     act('PATCH', `/games/${game.id}`, {
-      title: f.title, ...(f.cover_url !== link && { cover_url: f.cover_url }), status: f.status, ...(f.hours_played !== undefined && { rating: f.rating ? Number(f.rating) : null, hours_played: Number(f.hours_played) }), favorite: f.favorite === 'on', notes: f.notes,
+      title: f.title, status: f.status, ...(f.hours_played !== undefined && { rating: f.rating ? Number(f.rating) : null, hours_played: Number(f.hours_played) }), favorite: f.favorite === 'on', notes: f.notes,
     }, onClose)
   }
   const ownForm = (own?: Ownership) => (
@@ -277,16 +340,7 @@ export function GameDetails({ game, onClose, onChange }: { game: Game; onClose: 
 
       <div className="picture">
         <Cover game={game} />
-        <label>{game.cover_url ? 'Change the picture' : 'Add a picture'}
-          <input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" disabled={busy} onChange={(e) => {
-            const input = e.currentTarget
-            if (!input.files?.[0]) return
-            const form = new FormData()
-            form.set('file', input.files[0])
-            act('POST', `/games/${game.id}/cover`, form, () => { input.value = '' })
-          }} />
-          <small>JPG, PNG, WEBP or GIF. Tall pictures, 600 by 900, fit best.</small>
-        </label>
+        <PictureField path={`/games/${game.id}`} title={game.title} picture={game.cover_url} onChange={onChange} />
       </div>
 
       <h3>{paid ? 'Payments' : 'Copies you own'}</h3>
@@ -324,7 +378,6 @@ export function GameDetails({ game, onClose, onChange }: { game: Game; onClose: 
           <label>Hours played<input name="hours_played" type="number" min="0" step="any" required defaultValue={game.hours_played} /></label></>}
           <label className="check"><input name="favorite" type="checkbox" defaultChecked={game.favorite} /> Favorite</label>
           <label className="wide">Title<input name="title" required maxLength={300} defaultValue={game.title} /></label>
-          <label className="wide">Cover image address<input name="cover_url" type="url" pattern="https://.*" title="An address that starts with https://" defaultValue={link} key={link} /></label>
           <label className="wide">Notes<textarea name="notes" rows={3} defaultValue={game.notes} /></label>
         </div>
         <p className="actions">

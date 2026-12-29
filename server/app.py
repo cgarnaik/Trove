@@ -30,6 +30,7 @@ MAX_UPLOAD = 25 * 1024 * 1024
 SIGNED_IN = timedelta(days=400)  # the longest a browser keeps a cookie
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
 Short = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
+PictureLink = Annotated[str, StringConstraints(pattern="^https://|^$", max_length=2000)]
 Status = Literal[STATUSES]
 Kind = Literal[KINDS]
 OwnershipType = Literal[OWNERSHIP_TYPES]
@@ -78,7 +79,7 @@ class NewGame(BaseModel):
 
 class GamePatch(BaseModel):
     title: Title = None
-    cover_url: Annotated[str, StringConstraints(pattern="^https://|^$")] = None
+    cover_url: PictureLink = None
     kind: Kind = None
     status: Status = None
     rating: int | None = Field(None, ge=1, le=10)
@@ -94,6 +95,7 @@ class RowPatch(BaseModel):
     keep_duplicate: bool = None
     platform: Short = None
     kind: Kind = None
+    cover_url: PictureLink = None
     ownership: Ownership = None
 
 
@@ -187,6 +189,14 @@ def search(q: str, play: bool = False):
         raise HTTPException(502, "Search is unavailable. Check your connection, or add it without a match.")
 
 
+@app.get("/api/pictures")
+def pictures(q: Title):
+    try:
+        return library.pictures(q)
+    except OSError:
+        raise HTTPException(502, "Picture search is unavailable. Check your connection, or use a file or a link.")
+
+
 @app.post("/api/games", status_code=201)
 def add_game(body: NewGame):
     own = body.ownership and body.ownership.model_dump(mode="json")
@@ -212,14 +222,18 @@ def edit_game(id: str, body: GamePatch):
             c.execute("DELETE FROM covers WHERE game_id=?", (id,))
 
 
-@app.post("/api/games/{id}/cover", status_code=204)
-def upload_cover(id: str, file: UploadFile):
+def read_picture(file):
     if (file.size or 0) > MAX_UPLOAD:
         raise HTTPException(413, "Pictures can be at most 25 MB.")
     try:
-        jpeg = art.prepare(file.file.read())
+        return art.prepare(file.file.read())
     except ValueError as e:
         raise HTTPException(400, f"{file.filename}: {e}")
+
+
+@app.post("/api/games/{id}/cover", status_code=204)
+def upload_cover(id: str, file: UploadFile):
+    jpeg = read_picture(file)
     with db(write=True) as c:
         found(c.execute("SELECT 1 FROM games WHERE id=?", (id,)).fetchone())
         library.save_cover(c, id, jpeg)
@@ -397,6 +411,8 @@ def edit_row(id: str, body: RowPatch):
         own["platform"] = changes.pop("platform")
     if "kind" in changes:
         own["kind"] = changes.pop("kind")
+    if "cover_url" in changes:
+        own["cover_url"] = changes.pop("cover_url")
     with db(write=True) as c:
         row = c.execute("SELECT * FROM import_rows WHERE id=?", (id,)).fetchone()
         found(row)
@@ -418,6 +434,18 @@ def edit_row(id: str, body: RowPatch):
         changes["data"] = data | own
         update(c, "import_rows", id, changes)
         library.mark_duplicates(c, row["import_id"])
+
+
+@app.post("/api/import-rows/{id}/cover", status_code=204)
+def upload_row_cover(id: str, file: UploadFile):
+    # shortcut: kept inside the row and sent with the whole import, give it an address when many rows get an upload
+    picture = "data:image/jpeg;base64," + base64.b64encode(read_picture(file)).decode()
+    with db(write=True) as c:
+        row = c.execute("SELECT state, data FROM import_rows WHERE id=?", (id,)).fetchone()
+        found(row)
+        if row["state"] == "added":
+            raise HTTPException(409, "This game is already in your library. Edit it there.")
+        update(c, "import_rows", id, {"data": json.loads(row["data"]) | {"cover_url": picture}})
 
 
 @app.post("/api/imports/{id}/retry", status_code=204)

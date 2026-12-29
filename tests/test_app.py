@@ -691,6 +691,46 @@ def test_an_uploaded_picture_is_kept_and_backed_up(api):
     assert covers(api) == {"Julai": None}
 
 
+def test_a_picture_chosen_while_importing_is_kept(api):
+    png = io.BytesIO()
+    Image.new("RGB", (60, 90)).save(png, "PNG")
+    upload = {"file": ("a.png", png.getvalue())}
+    imp = do_import(api, text="Cyberpunk 2077\nJulai\nTetris")
+    linked, uploaded, plain = (f"/api/import-rows/{r['id']}" for r in imp["rows"])
+    assert api.patch(linked, json={"cover_url": "http://x/a.jpg"}).status_code == 422
+    assert api.patch(linked, json={"cover_url": "https://x/mine.jpg"}).status_code == 204
+    assert api.post(f"{uploaded}/cover", files={"file": ("a.png", b"no")}).status_code == 400
+    assert api.post(f"{uploaded}/cover", files=upload).status_code == 204
+    for row in (uploaded, plain):
+        api.patch(row, json={"state": "confirmed", "metadata_id": None})
+    assert api.post(f"/api/imports/{imp['id']}/commit").json() == {"added": 3}
+    got = covers(api)
+    assert got["Cyberpunk 2077"] == "https://x/mine.jpg" and api.get(got["Julai"]).content[:2] == b"\xff\xd8"
+    assert api.post(f"{uploaded}/cover", files=upload).status_code == 409
+
+    # Matching the game later does not replace the picture either.
+    id = api.post("/api/games", json={"title": "Prey"}).json()["id"]
+    api.patch(f"/api/games/{id}", json={"cover_url": "https://x/prey.jpg"})
+    api.get("/api/search?q=prey")
+    api.post("/api/games", json={"title": "Prey", "metadata_id": "steam:3", "ownership": {"store": "GOG", "account": "me"}})
+    assert covers(api)["Prey"] == "https://x/prey.jpg"
+
+
+def test_picture_search(api, steam, monkeypatch):
+    def found(q):
+        return [p["cover_url"] for p in api.get("/api/pictures", params={"q": q}).json()]
+
+    assert found("Prey") == ["https://x/c.jpg", "https://x/i.png"]
+    steam.down = True
+    assert found("Spellbreak") == ["https://x/wiki.jpg"]
+
+    def down(*_):
+        raise OSError("offline")
+    monkeypatch.setattr(play, "search", down)
+    monkeypatch.setattr(art, "from_wikipedia", down)
+    assert api.get("/api/pictures?q=Prey").status_code == 502
+
+
 def test_the_newest_game_of_each_import_and_copy_dates(api):
     text = epic_history(("Dec 18, 2024", "VALORANT"), ("Dec 19, 2024", "Prey"))
     imp = do_import(api, text=text, store="Epic", account="me@mail.com")

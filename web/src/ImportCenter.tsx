@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { api, day, isEpic, isPlay, KINDS, money, TYPES, year, type Game, type Import, type Kind, type ImportRow, type ImportSummary, type RowState } from './api'
-import { Dialog, EpicPlatformField, epicPlatforms, GameSearch, OwnershipFields, readOwnership, StoreFields, useAction } from './GameDialogs'
+import { Dialog, EpicPlatformField, epicPlatforms, GameSearch, OwnershipFields, PictureField, readOwnership, StoreFields, useAction } from './GameDialogs'
 import { Cover, Pager, plain, usePages, useView, ViewSwitch } from './Library'
 
 const STATES: Record<RowState, string> = {
@@ -183,7 +183,7 @@ function Review({ id, onAdded }: { id: string; onAdded: () => void }) {
       {!list.total && query.trim() && <p>No games match in this tab.</p>}
       <ul className={view === 'grid' ? 'rows tiles' : 'rows'}>
         {list.items.map((r) => (
-          <Row key={r.id} row={r} details={view === 'details'} metadata={data.metadata} busy={busy} patch={(b) => patch(r, b)} onSearch={() => setSearching(r)} />
+          <Row key={r.id} row={r} details={view === 'details'} metadata={data.metadata} busy={busy} patch={(b) => patch(r, b)} onPicture={load} onSearch={() => setSearching(r)} />
         ))}
       </ul>
       <Pager pages={list} noun="items" />
@@ -199,17 +199,17 @@ function Review({ id, onAdded }: { id: string; onAdded: () => void }) {
   )
 }
 
-function Row({ row, details, metadata, busy, patch, onSearch }: {
-  row: ImportRow; details: boolean; metadata: Import['metadata']; busy: boolean; patch: (b: object) => void; onSearch: () => void
+function Row({ row, details, metadata, busy, patch, onPicture, onSearch }: {
+  row: ImportRow; details: boolean; metadata: Import['metadata']; busy: boolean; patch: (b: object) => void; onPicture: () => Promise<void>; onSearch: () => void
 }) {
-  const [editing, setEditing] = useState(false)
+  const [editing, setEditing] = useState<'copy' | 'picture'>()
   const match = row.metadata_id ? metadata[row.metadata_id] : undefined
   const open = row.state !== 'added' && row.state !== 'pending'
   const d = row.data
   const copy = [d.store, d.account || (d.store && 'no account set'), d.edition, d.platform, d.purchase_date, d.purchase_price != null && `${d.purchase_price} ${d.currency ?? ''}`]
   return (
     <li>
-      <Cover game={match ?? { title: '', cover_url: null }} />
+      <Cover game={{ title: match?.title ?? '', cover_url: d.cover_url || (match?.cover_url ?? null) }} />
       <div className="detected">
         <strong>{row.title}</strong>
         <small>{copy.filter(Boolean).join(' · ') || 'No store set'}</small>
@@ -247,7 +247,8 @@ function Row({ row, details, metadata, busy, patch, onSearch }: {
             <button className="primary" disabled={busy} onClick={() => patch({ state: 'confirmed' })}>{row.metadata_id ? 'Confirm' : 'Keep as typed'}</button>
           )}
           <button disabled={busy} onClick={onSearch}>Search</button>
-          <button aria-expanded={editing} onClick={() => setEditing(!editing)}>Edit copy</button>
+          <button aria-expanded={editing === 'copy'} onClick={() => setEditing(editing === 'copy' ? undefined : 'copy')}>Edit copy</button>
+          <button aria-expanded={editing === 'picture'} onClick={() => setEditing(editing === 'picture' ? undefined : 'picture')}>Picture</button>
           {row.state !== 'skipped' && <button disabled={busy} onClick={() => patch({ state: 'skipped' })}>Skip</button>}
         </div>
       )}
@@ -258,8 +259,11 @@ function Row({ row, details, metadata, busy, patch, onSearch }: {
             ['Released', match?.release_date], ['From', d.source]].map(([k, v]) => <div key={String(k)}><dt>{k}</dt><dd>{v || 'Not set'}</dd></div>)}
         </dl>
       )}
-      {editing && (
-        <form className="panel" onSubmit={(e) => { e.preventDefault(); patch({ ownership: readOwnership(e.currentTarget) }); setEditing(false) }}>
+      {open && editing === 'picture' && (
+        <div className="panel"><PictureField path={`/import-rows/${row.id}`} title={row.title} picture={d.cover_url} onChange={onPicture} /></div>
+      )}
+      {editing === 'copy' && (
+        <form className="panel" onSubmit={(e) => { e.preventDefault(); patch({ ownership: readOwnership(e.currentTarget) }); setEditing(undefined) }}>
           <OwnershipFields own={d} />
           <button className="primary" disabled={busy}>Save copy</button>
         </form>

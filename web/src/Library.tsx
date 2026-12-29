@@ -130,6 +130,16 @@ const NO_PLATFORM = 'none'
 const isPC = (o: Ownership) =>
   !isMobile(o) && !(isEpic(o.store) && !o.platform) && !/ps\d|playstation|xbox|switch|nintendo/i.test(`${o.platform} ${o.store}`)
 
+/** Where a game is owned, with the number of copies there. Epic has its own mobile store. */
+const places = (g: Game) => {
+  const n = new Map<string, number>()
+  for (const o of g.ownerships) {
+    const place = `${o.store || 'Unknown store'}${isEpic(o.store) && isMobile(o) ? ' Mobile' : ''}`
+    n.set(place, (n.get(place) ?? 0) + 1)
+  }
+  return [...n]
+}
+
 export function Library({ kind, games: all, onOpen, onAdd, onChange }: {
   kind: Kind; games: Game[]; onOpen: (id: string) => void; onAdd: () => void; onChange: () => Promise<void>
 }) {
@@ -147,6 +157,7 @@ export function Library({ kind, games: all, onOpen, onAdd, onChange }: {
   const [store, setStore] = useState('')
   const [genre, setGenre] = useState('')
   const [picture, setPicture] = useState('')
+  const [several, setSeveral] = useState('')
   const [status, setStatus] = useState('')
   const [sort, setSort] = useState('Recently added')
 
@@ -192,14 +203,15 @@ export function Library({ kind, games: all, onOpen, onAdd, onChange }: {
     ((!store && !account && !cost && !platform) || g.ownerships.some(matches)) &&
     (!genre || g.genres.includes(genre)) &&
     (!picture || !g.cover_url) &&
-    (!status || g.status === status)).sort(SORTS[sort]), [games, query, store, account, platform, cost, genre, picture, status, sort])
+    (!several || places(g).length > 1) &&
+    (!status || g.status === status)).sort(SORTS[sort]), [games, query, store, account, platform, cost, genre, picture, several, status, sort])
   const noPicture = games.filter((g) => !g.cover_url).length
   // A search lists every copy; browsing shows each game once.
   const tiles = shown.flatMap((g) => {
     const copies = g.ownerships.filter(matches)
     return query.trim() && copies.length ? copies.map((o) => ({ g, copies: [o] })) : [{ g, copies }]
   })
-  const list = usePages(page, tiles, [query, store, account, platform, cost, genre, picture, status, sort].join('\n'))
+  const list = usePages(page, tiles, [query, store, account, platform, cost, genre, picture, several, status, sort].join('\n'))
   const devices = useMemo(() => ({
     PC: games.filter((g) => g.ownerships.some(isPC)).length, Mobile: games.filter((g) => g.ownerships.some(isMobile)).length,
     none: games.filter((g) => g.ownerships.some((o) => isEpic(o.store) && !o.platform)).length,
@@ -246,6 +258,8 @@ export function Library({ kind, games: all, onOpen, onAdd, onChange }: {
       </section>
     )
 
+  // A search shows each copy by itself, and payments for a subscription are not copies.
+  const pills = (g: Game) => !query.trim() && kind !== 'subscription' && g.ownerships.length > 1
   const label = (options: [string, string][], value: string) => options.find(([v]) => v === value)?.[1] ?? value
   const FREE: [string, string][] = [['', 'Free and paid'], ['free', 'Free'], ['paid', 'Paid']]
   const inUse: [string, () => void][] = [
@@ -253,6 +267,7 @@ export function Library({ kind, games: all, onOpen, onAdd, onChange }: {
     [platform && (platform === NO_PLATFORM ? 'Epic platform not set' : `${platform} only`), () => setPlatform('')],
     [cost && label(FREE, cost), () => setCost('')], [genre, () => setGenre('')],
     [status && STATUSES[status as Status], () => setStatus('')], [picture && 'No picture', () => setPicture('')],
+    [several && 'In several stores', () => setSeveral('')],
   ].filter((f): f is [string, () => void] => !!f[0])
   const clear = () => { setStore(''); inUse.forEach(([, reset]) => reset()) }
 
@@ -307,6 +322,7 @@ export function Library({ kind, games: all, onOpen, onAdd, onChange }: {
           <Pick label={kind === 'game' ? 'Genre' : 'Category'} value={genre} onChange={setGenre} options={[['', kind === 'game' ? 'All genres' : 'All categories'], ...genres]} />
           <Pick label="Status" value={status} onChange={setStatus} options={[['', 'Any status'], ...statusesOf(kind)]} />
           <Pick label="Picture" value={picture} onChange={setPicture} options={[['', 'Any'], ['none', 'No picture']]} />
+          {kind !== 'subscription' && <Pick label="Owned in" value={several} onChange={setSeveral} options={[['', 'Any number of stores'], ['several', `Several stores (${games.filter((g) => places(g).length > 1).length})`]]} />}
         </div>
       )}
       <div className="bar" ref={list.top}>
@@ -352,10 +368,11 @@ export function Library({ kind, games: all, onOpen, onAdd, onChange }: {
               <button className="tile" onClick={() => onOpen(g.id)}>
                 <Cover game={g} />
                 <strong>{g.favorite && <span aria-label="Favorite">★ </span>}{g.title}</strong>
-                <small>{[year(g.release_date), ...new Set(copies.map((o) => o.store))].filter(Boolean).join(' · ')}</small>
+                <small>{[year(g.release_date), ...(pills(g) ? [] : new Set(copies.map((o) => o.store)))].filter(Boolean).join(' · ')}</small>
                 {query.trim() && copies[0]
                   ? <small>{[copies[0].account || 'No account set', copies[0].platform, copies[0].edition].filter(Boolean).join(' · ')}</small>
-                  : g.ownerships.length > 1 && <small>{g.ownerships.length} {kind === 'subscription' ? 'payments' : 'copies'}</small>}
+                  : pills(g) ? <span className="pills">{places(g).map(([place, n]) => <small key={place}>{place}{n > 1 && ` ×${n}`}</small>)}</span>
+                  : g.ownerships.length > 1 && <small>{g.ownerships.length} payments</small>}
                 {copies.length > 0 && copies.every((o) => o.ownership_type === 'free') && <small className="tag">Free</small>}
                 {g.status !== 'owned' && <small className="tag">{STATUSES[g.status as Status]}</small>}
               </button>

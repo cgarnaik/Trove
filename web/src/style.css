@@ -141,9 +141,12 @@ dialog form.search { display: flex; }
 .grid:not(.icons) .square, .five:has(.cover:not(.square)) .square { margin-block: 25%; }
 .icons .cover { aspect-ratio: 1; border-radius: 24%; }
 .icons img:not(.square) { object-fit: contain; }
-.picture { display: flex; gap: 1rem; align-items: center; }
-.picture .cover { width: 96px; flex: none; }
-.picture label { flex: 1; min-width: 0; }
+.picture { display: flex; gap: 1rem; align-items: start; }
+.picture > .cover { width: 96px; flex: none; }
+.picture-field { display: grid; gap: 0.75rem; flex: 1; min-width: 0; }
+.choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 0.75rem; max-height: 24rem; overflow-y: auto; padding: 4px; }
+.choices .cover, .rows .choices .cover { width: 100%; }
+.choices li, .rows .choices li { display: block; padding: 0; border: 0; content-visibility: visible; }
 .blank { display: grid; place-content: center; text-align: center; border-top: 6px solid var(--accent); padding: 0.6rem; overflow: hidden; overflow-wrap: anywhere; color: var(--text); font-weight: 600; }
 .grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1.5rem 1rem; }
 .grid li { content-visibility: auto; contain-intrinsic-size: auto 310px; }
@@ -153,6 +156,8 @@ dialog form.search { display: flex; }
 .tile strong { margin-top: 0.4rem; line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
 .tile:hover .cover { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tag { color: var(--accent); }
+.pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.25rem; margin-top: 0.15rem; }
+.pills small { padding: 0.05rem 0.55rem; border: 1px solid var(--line); border-radius: 99px; background: var(--field); color: var(--text); font-size: 0.78rem; }
 
 dialog { width: min(760px, calc(100vw - 1.5rem)); max-height: calc(100dvh - 2rem); overflow: auto; background: var(--strong); backdrop-filter: blur(16px); color: var(--text); border: 1px solid rgb(255 255 255 / 0.2); border-radius: 20px; padding: 1.25rem; }
 dialog::backdrop { background: rgb(0 0 0 / 0.6); }
