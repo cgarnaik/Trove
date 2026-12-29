@@ -7,8 +7,26 @@ const SORTS: Record<string, (a: Game, b: Game) => number> = {
   Name: (a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }),
   'Release date': (a, b) => (b.release_date ?? '').localeCompare(a.release_date ?? ''),
   'Purchase date': (a, b) => lastBought(b).localeCompare(lastBought(a)),
+  'Price paid, high to low': (a, b) => paid(b) - paid(a),
+  Category: (a, b) => a.genres[0].localeCompare(b.genres[0]) || a.title.localeCompare(b.title, undefined, { numeric: true }),
 }
+// shortcut: adds amounts as they are, convert them when prices in several currencies must be compared
+const paid = (g: Game) => g.ownerships.reduce((sum, o) => sum + (o.purchase_price ?? 0), 0)
 const lastBought = (g: Game) => g.ownerships.reduce((d, o) => (o.purchase_date && o.purchase_date > d ? o.purchase_date : d), '')
+
+/** Google Play calls all of these Personalization or Tools, so their names tell them apart. */
+const APP_TYPES: [string, RegExp][] = [
+  ['Watch faces', /watch ?faces?\b/i], ['Icon packs', /\bicon ?packs?\b|\bicons\b/i], ['Wallpapers', /wallpapers?\b|\bklwp\b/i],
+  ['Widgets', /\bwidgets?\b|kwgt/i], ['Launchers', /\blauncher\b/i], ['Keyboards', /\bkeyboards?\b/i],
+]
+/** Descriptions often mention wallpapers and widgets in passing, so only these are read from there. */
+const HINTS: [string, RegExp][] = [['Watch faces', /watch ?faces?\b|\bwear ?os\b|\bcomplications?\b/i], ['Icon packs', /\bicon ?packs?\b/i]]
+const appCategory = (g: Game) => {
+  const given = g.genres[0] ?? 'Other'
+  const type = APP_TYPES.find(([, name]) => name.test(g.title))
+    ?? (given === 'Personalization' ? HINTS.find(([, words]) => words.test(`${g.title} ${g.description ?? ''}`)) : undefined)
+  return type?.[0] ?? (given === 'Education' ? 'Learning' : given)
+}
 export const plain = (s: string) => s.normalize('NFKD').replace(/[\p{M}™®'’]/gu, '').toLowerCase()
 
 export function Cover({ game }: { game: { title: string; cover_url: string | null } }) {
@@ -51,6 +69,14 @@ function Pick({ label, value, options, onChange }: {
         {options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
       </select>
     </label>
+  )
+}
+
+function Pills({ label, value, options, onChange }: Parameters<typeof Pick>[0]) {
+  return (
+    <div className="chips wide" role="group" aria-label={label}>
+      {options.map(([v, text]) => <button key={v} aria-pressed={v === value} onClick={() => onChange(v)}>{text}</button>)}
+    </div>
   )
 }
 
@@ -143,7 +169,7 @@ const places = (g: Game) => {
 export function Library({ kind, games: all, onOpen, onAdd, onChange }: {
   kind: Kind; games: Game[]; onOpen: (id: string) => void; onAdd: () => void; onChange: () => Promise<void>
 }) {
-  const games = useMemo(() => all.filter((g) => g.kind === kind), [all, kind])
+  const games = useMemo(() => all.filter((g) => g.kind === kind).map((g) => (kind === 'app' ? { ...g, genres: [appCategory(g)] } : g)), [all, kind])
   const { one, many, title } = KINDS[kind]
   const page = kind === 'game' ? 'library' : kind
   const { error, busy, run } = useAction()
@@ -188,9 +214,11 @@ export function Library({ kind, games: all, onOpen, onAdd, onChange }: {
     return [...n].sort(([a], [b]) => a.localeCompare(b)).map(([v, c]): [string, string] => [v, `${v} (${c})`])
   }
   const stores = useMemo(() => count(games.flatMap((g) => [...new Set(g.ownerships.map((o) => o.store))])), [games])
-  const storeSizes = useMemo(() => new Map(stores.map(([s]) => [s, games.filter((g) => g.ownerships.some((o) => o.store === s)).length])), [stores, games])
   const accounts = useMemo(() => count(games.flatMap((g) => [...new Set(g.ownerships.map((o) => o.account))])), [games])
-  const genres = useMemo(() => count(games.flatMap((g) => g.genres)), [games])
+  const genres = useMemo(() => {
+    const found = count(games.flatMap((g) => g.genres))
+    return kind === 'app' && !found.some(([c]) => c === 'Watch faces') ? [...found, ['Watch faces', 'Watch faces (0)'] as [string, string]] : found
+  }, [games, kind])
 
   const epic = isEpic(store)
   // Store, account, platform and cost must hold for the same copy.
@@ -298,7 +326,7 @@ export function Library({ kind, games: all, onOpen, onAdd, onChange }: {
         </label>
         <button aria-expanded={open} aria-controls="filters" onClick={() => setOpen(!open)}>Filters{inUse.length > 0 && ` (${inUse.length})`}</button>
         <label className="inline">Sort
-          <select value={sort} onChange={(e) => setSort(e.target.value)}>{Object.keys(SORTS).filter((k) => kind === 'game' || k !== 'Release date').map((k) => <option key={k}>{k}</option>)}</select>
+          <select value={sort} onChange={(e) => setSort(e.target.value)}>{Object.keys(SORTS).filter((k) => (kind === 'game' || k !== 'Release date') && (kind === 'app' || k !== 'Category')).map((k) => <option key={k}>{k}</option>)}</select>
         </label>
         <ViewSwitch view={view} onChange={setView} />
       </div>
@@ -309,17 +337,13 @@ export function Library({ kind, games: all, onOpen, onAdd, onChange }: {
             .map(([v, name, n]) => <button key={v} aria-pressed={platform === v} onClick={() => setPlatform(v)}>{name} <small>{n}</small></button>)}
         </div>
       )}
-      <div className="chips" role="group" aria-label="Store">
-        <button aria-pressed={!store} onClick={() => setStore('')}>All stores <small>{games.length}</small></button>
-        {stores.map(([s]) => (
-          <button key={s} aria-pressed={s === store} onClick={() => setStore(s)}>{s} <small>{storeSizes.get(s)}</small></button>
-        ))}
-      </div>
+      <Pills label="Store" value={store} onChange={setStore} options={[['', 'All stores'], ...stores]} />
       {open && (
         <div className="filters card" id="filters">
+          {kind === 'app' && <Pills label="Category" value={genre} onChange={setGenre} options={[['', 'All categories'], ...genres]} />}
           <Pick label="Account" value={account} onChange={setAccount} options={[['', 'All accounts'], ...accounts, [NO_ACCOUNT, 'No account set']]} />
           <Pick label="Free or paid" value={cost} onChange={setCost} options={FREE} />
-          <Pick label={kind === 'game' ? 'Genre' : 'Category'} value={genre} onChange={setGenre} options={[['', kind === 'game' ? 'All genres' : 'All categories'], ...genres]} />
+          {kind !== 'app' && <Pick label={kind === 'game' ? 'Genre' : 'Category'} value={genre} onChange={setGenre} options={[['', kind === 'game' ? 'All genres' : 'All categories'], ...genres]} />}
           <Pick label="Status" value={status} onChange={setStatus} options={[['', 'Any status'], ...statusesOf(kind)]} />
           <Pick label="Picture" value={picture} onChange={setPicture} options={[['', 'Any'], ['none', 'No picture']]} />
           {kind !== 'subscription' && <Pick label="Owned in" value={several} onChange={setSeveral} options={[['', 'Any number of stores'], ['several', `Several stores (${games.filter((g) => places(g).length > 1).length})`]]} />}
@@ -368,7 +392,7 @@ export function Library({ kind, games: all, onOpen, onAdd, onChange }: {
               <button className="tile" onClick={() => onOpen(g.id)}>
                 <Cover game={g} />
                 <strong>{g.favorite && <span aria-label="Favorite">★ </span>}{g.title}</strong>
-                <small>{[year(g.release_date), ...(pills(g) ? [] : new Set(copies.map((o) => o.store)))].filter(Boolean).join(' · ')}</small>
+                <small>{[kind === 'app' ? g.genres[0] : year(g.release_date), ...(pills(g) ? [] : new Set(copies.map((o) => o.store)))].filter(Boolean).join(' · ')}</small>
                 {query.trim() && copies[0]
                   ? <small>{[copies[0].account || 'No account set', copies[0].platform, copies[0].edition].filter(Boolean).join(' · ')}</small>
                   : pills(g) ? <span className="pills">{places(g).map(([place, n]) => <small key={place}>{place}{n > 1 && ` ×${n}`}</small>)}</span>

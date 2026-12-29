@@ -151,6 +151,7 @@ function Review({ id, onAdded }: { id: string; onAdded: () => void }) {
   const patch = (row: ImportRow, body: object) =>
     run(async () => { await api('PATCH', `/import-rows/${row.id}`, body); await load() })
   const ready = count('confirmed')
+  const unknown = count('failed') + data.rows.filter((r) => r.state === 'review' && !r.metadata_id && isPlay(r.data.store)).length
 
   return (
     <>
@@ -167,7 +168,7 @@ function Review({ id, onAdded }: { id: string; onAdded: () => void }) {
         <div className="tabs" role="group" aria-label="Show">
           {tabs.map((s) => <button key={s} aria-pressed={s === current} onClick={() => setTab(s)}>{STATES[s]} {count(s)}</button>)}
         </div>
-        {count('failed') > 0 && <button disabled={busy} onClick={() => run(async () => { await api('POST', `/imports/${id}/retry`); await load() })}>Retry failed</button>}
+        {unknown > 0 && <button disabled={busy || pending > 0} onClick={() => run(async () => { await api('POST', `/imports/${id}/retry`); await load() })}>Look up {unknown} again</button>}
         <button className="primary" disabled={busy || pending > 0 || !ready} onClick={() => run(async () => {
           setAdded((await api<{ added: number }>('POST', `/imports/${id}/commit`)).added)
           await load()

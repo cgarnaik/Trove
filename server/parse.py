@@ -102,7 +102,7 @@ def _parse_date(v, day_first):
         return v.date().isoformat()
     if isinstance(v, date):
         return v.isoformat()
-    s = _text(v)
+    s = re.sub(r"\bSept\b", "Sep", _text(v))  # how stores in India and Britain write it
     try:
         return datetime.fromisoformat(s).date().isoformat()
     except ValueError:

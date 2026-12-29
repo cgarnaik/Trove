@@ -114,7 +114,7 @@ export function GameSearch({ initial = '', play = false, onPick }: { initial?: s
   return (
     <>
       <form className="search" onSubmit={submit}>
-        <label className="grow">Name<input autoFocus required maxLength={300} value={query} onChange={(e) => setQuery(e.target.value)} /></label>
+        <label className="grow">{play ? 'Name or Google Play link' : 'Name'}<input autoFocus required maxLength={300} value={query} onChange={(e) => setQuery(e.target.value)} /></label>
         <button className="primary" disabled={busy}>{busy ? 'Searching…' : 'Search'}</button>
       </form>
       {error && <p className="error" role="alert">{error}</p>}
@@ -126,7 +126,7 @@ export function GameSearch({ initial = '', play = false, onPick }: { initial?: s
           </li>
         ))}
       </ul>
-      {query.trim() && (results || error) && <button onClick={() => onPick(query.trim(), null)}>Use “{query.trim()}” without a match</button>}
+      {query.trim() && !/^https?:/.test(query.trim()) && (results || error) && <button onClick={() => onPick(query.trim(), null)}>Use “{query.trim()}” without a match</button>}
     </>
   )
 }

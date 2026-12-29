@@ -12,7 +12,7 @@ from uuid import uuid4
 from . import art, epic, play
 from . import steam as provider
 from .db import backup, db, insert, now, update
-from .parse import GAME_FIELDS, LIST_FIELDS, STORE_HEADINGS, _key
+from .parse import GAME_FIELDS, LIST_FIELDS, STORE_HEADINGS, _key, _parse_date
 
 COPY_FIELDS = ("store", "account", "edition", "platform", "purchase_date", "purchase_price", "currency")
 EDITION = re.compile(
@@ -153,7 +153,10 @@ def _classify_receipt(title, full, base, addon):
     return "confirmed", ids, "Not found on Steam, so it keeps the name from the store."
 
 
-IN_APP = re.compile(r"\bpack of \d+|^[\d,.]+ |\b(?:coins|gems|diamonds|credits|tokens)\b", re.I)
+IN_APP = re.compile(r"\bpack of \d+|^[\d,.]+ |\b(?:coins|gems|diamonds|credits|tokens)\b|\bapp unlock$|"
+                    r"^pre-registration\b.*\breward$|\(permanent\)$", re.I)
+# Names that can only be an app's, for apps that Google Play no longer lists.
+APP_NAME = re.compile(r"\bwatch ?faces?\b|\bwear ?os|\bicon ?pack\b|\blive wallpapers?\b|\bkwgt\b|\bwidgets?\b|\blauncher\b", re.I)
 
 
 def is_play(data):
@@ -172,6 +175,9 @@ def _classify_play(title, data, found):
         return ("skipped", first, "This order was cancelled.") if data.get("cancelled") else ("confirmed", first, "")
     if not data.get("cancelled") and IN_APP.search(title):
         return "skipped", ids, "Bought inside an app, not an app itself."
+    if not data.get("cancelled") and APP_NAME.search(title):
+        data["kind"] = "app"
+        return "confirmed", ids, "Not found on Google Play now, so it keeps the name from the store."
     if data.get("cancelled") or data["purchase_price"]:
         data["kind"] = "subscription"
         return "review", ids, "Google Play has no app with this name, so it looks like a subscription. Check the section, then confirm."
@@ -217,6 +223,15 @@ def _match(import_id):
             _running.discard(import_id)
 
 
+def look_again(c, import_id):
+    """Queues the rows whose lookup failed, and those that Google Play did not know."""
+    c.execute("UPDATE import_rows SET state='pending' WHERE import_id=? AND state='failed'", (import_id,))
+    for r in c.execute("SELECT id, note, data FROM import_rows WHERE import_id=? AND state='review' AND metadata_id IS NULL", (import_id,)).fetchall():
+        if is_play(json.loads(r["data"])):
+            note = re.sub(r"\s*Google Play has no app .*?then confirm\.", "", r["note"]).strip()
+            update(c, "import_rows", r["id"], {"state": "pending", "note": note})
+
+
 def _match_batch(rows):
     def look_up(row):
         data = json.loads(row["data"])
@@ -252,7 +267,7 @@ def _match_batch(rows):
             note = ""
             if f[2] == "play":
                 state, ids, note = _classify_play(row["title"], data, f[0])
-                best = ids[0] if ids and (state == "confirmed" or "cancelled" in note) else None
+                best = ids[0] if ids and (state == "confirmed" or "cancelled" in note) and not note.startswith("Not found") else None
             elif data.get("receipt"):
                 state, ids, note = _classify_receipt(row["title"], *f)
                 best = ids[0] if ids and not note.startswith("Not found") else None
@@ -579,10 +594,39 @@ def set_epic_platforms(rows, c=None):
 
 
 def upgrade():
-    """Once, for libraries from before Epic claims were told apart: corrects saved copies and reads waiting rows again."""
+    """Corrects what earlier versions saved, once."""
     with db() as c:
-        if c.execute("PRAGMA user_version").fetchone()[0] >= 1:
-            return
+        version = c.execute("PRAGMA user_version").fetchone()[0]
+    if version < 1:
+        _upgrade_epic()
+    if version < 2:
+        _upgrade_september()
+
+
+def _upgrade_september():
+    """Dates such as "20 Sept 2026" could not be read, so rows and the copies made from them have none."""
+    unread = re.compile(r"Date “([^”]*\bSept\b[^”]*)” is unclear\. Set it by hand\.\s*")
+    with db() as c:
+        rows = [r for r in c.execute("SELECT * FROM import_rows WHERE note LIKE '%Sept%'") if unread.search(r["note"])]
+    if rows:
+        backup("september-update")
+    with db(write=True) as c:
+        for r in rows:
+            d, day = json.loads(r["data"]), _parse_date(unread.search(r["note"])[1], None)
+            if not day or d["purchase_date"]:
+                continue
+            game = find_game(c, r["metadata_id"], r["title"], d.get("kind", "game")) if r["state"] == "added" else None
+            copy = next((o for o in copies_of(c, game) if not o["purchase_date"]
+                         and all(o[k] == d[k] for k in ("store", "account", "purchase_price"))), None) if game else None
+            if copy:
+                update(c, "ownerships", copy["id"], {"purchase_date": day})
+            update(c, "import_rows", r["id"], {"data": d | {"purchase_date": day}, "note": unread.sub("", r["note"]).strip()})
+        c.execute("PRAGMA user_version=2")
+
+
+def _upgrade_epic():
+    """For libraries from before Epic claims were told apart: corrects saved copies and reads waiting rows again."""
+    with db() as c:
         used = c.execute("SELECT EXISTS(SELECT 1 FROM ownerships) OR EXISTS(SELECT 1 FROM import_rows)").fetchone()[0]
     if used:
         backup("epic-update")

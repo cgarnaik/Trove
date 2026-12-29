@@ -451,7 +451,7 @@ def upload_row_cover(id: str, file: UploadFile):
 @app.post("/api/imports/{id}/retry", status_code=204)
 def retry(id: str):
     with db(write=True) as c:
-        c.execute("UPDATE import_rows SET state='pending' WHERE import_id=? AND state='failed'", (id,))
+        library.look_again(c, id)
     library.start_matching(id)
 
 

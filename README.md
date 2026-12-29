@@ -24,6 +24,7 @@ history or purchase emails, and Trove reads them.
   stores, and a filter shows what you own in several.
 - **Import** from order histories, purchase emails, plain lists, CSV, Excel, JSON, TXT and screenshots. Duplicates are caught.
 - **Pictures and details** such as release date, genre and developer are found for you. You can also upload your own picture.
+- **Apps by category**, such as watch faces, icon packs, wallpapers, learning and entertainment.
 - **Search and filter** by store, account, device and more, in Grid, List or Details view.
 - **Your own notes:** status, rating, hours played, favorites, wishlist and how much you spent.
 - **Backup** of everything to one file, and import of it on another computer.
@@ -97,7 +98,9 @@ status, rating, hours played, favorite, notes.
   emails are trusted more, because the store wrote the names. Refunds, add-ons and in-app purchases are skipped.
 - **Giveaway names:** endings and beginnings such as "- Amazon Prime", "- Amazon Luna" and "Prime Gaming:" are removed. Demos are
   skipped.
-- **Google Play:** each order is looked up to tell games from apps. A name that Google Play does not know waits for review. All
+- **Google Play:** each order is looked up to tell games from apps. A name that Google Play
+  does not know waits for review, unless it can only be an app, such as a watch face or an icon pack. For an app with a new name,
+  press **Search** and paste its Google Play link. All
   payments for a subscription are kept under one tile.
 - **Free or Paid:** **Free** means free for everyone, such as Valorant. A paid game you claimed for 0 is **Paid**, at a price of 0.
 - **Epic on PC or mobile:** Epic's history does not say which, so claim dates are compared with a list of mobile giveaways.

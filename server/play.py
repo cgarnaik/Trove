@@ -52,11 +52,31 @@ def details(app_id):
     }
 
 
+def _results(query):
+    """{app id: the texts beside it}, best first."""
+    page = _page("search", {"c": "apps", "q": query})
+    out = {app_id: set() for app_id in re.findall(r"/store/apps/details\?id=([\w.]+)", page)}
+    for app_id, card in re.findall(r'<a [^>]*href="/store/apps/details\?id=([\w.]+)"[^>]*>(.*?)</a>', page, re.S):
+        out[app_id] |= {key(html.unescape(text)) for text in re.findall(r"<span[^>]*>([^<]+)</span>", card)}
+    return out
+
+
 def search(name, limit=4):
-    """Apps and games, best first. Stops at one with exactly this name."""
-    page = _page("search", {"c": "apps", "q": name})
+    """Apps and games, best first. Only the one with exactly this name when there is one. A Google Play link works too."""
+    link = re.search(r"play\.google\.com/store/apps/details\?(?:\S*&)?id=([\w.]+)", name)
+    if link:
+        app = details(link[1])
+        return [app] if app else []
+    # Without quotes Google hides little-known apps behind popular ones.
+    quoted = '"' + name.replace('"', " ") + '"'
+    for query in (quoted, name):
+        found = _results(query)
+        exact = next((app_id for app_id, texts in found.items() if key(name) in texts), None)
+        app = details(exact) if exact else None
+        if app:
+            return [app]
     out = []
-    for app_id in list(dict.fromkeys(re.findall(r"/store/apps/details\?id=([\w.]+)", page)))[:limit]:
+    for app_id in list(found)[:limit]:
         app = details(app_id)
         if app:
             out.append(app)

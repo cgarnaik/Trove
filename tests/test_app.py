@@ -800,6 +800,52 @@ def test_google_play_orders_are_sorted_into_sections(api):
     assert {g["title"]: (g["kind"], g["status"], g["ownerships"][0]["ownership_type"]) for g in api.get("/api/games").json()} == saved
 
 
+def test_google_play_search_finds_little_known_apps(monkeypatch):
+    asked = []
+
+    def page(path, params):
+        asked.append(params.get("q") or params["id"])
+        if path == "apps/details":
+            name = {"a.known": "Money Manager", "a.small": "Money &amp; Bills"}[params["id"]]
+            return f'<script type="application/ld+json">{{"name": "{name}", "applicationCategory": "FINANCE"}}</script>'
+        shown = [("a.small", "Money &amp; Bills")] if params["q"] == '"Money & Bills"' else [("a.known", "Money Manager")]
+        return "".join(f'<a class="x" href="/store/apps/details?id={i}"><span>₹1</span><span class="t">{t}</span></a>' for i, t in shown)
+    monkeypatch.setattr(play, "_page", page)
+    assert [a["title"] for a in play.search("Money & Bills")] == ["Money & Bills"] and asked == ['"Money & Bills"', "a.small"]
+    assert [a["title"] for a in play.search("Gone App")] == ["Money Manager"]
+    assert [a["title"] for a in play.search("https://play.google.com/store/apps/details?hl=en&id=a.small")] == ["Money & Bills"]
+
+
+def test_unknown_play_names_can_be_looked_up_again(api, monkeypatch):
+    text = "Order history\n" + "".join(play_order(t, "20 Sept 2026", p) for t, p in (
+        ("Lost App", "₹0.00"), ("SH027 Watch Face, WearOS watch", "₹0.00"), ("Folder Widget - Pro", "₹149.00"),
+        ("Smartwatch (WearOS) App Unlock", "₹399.00"), ("Pre-registration Reward", "₹0.00")))
+    imp = do_import(api, text=text, account="me@mail.com")
+    assert states(imp) == ["review", "confirmed", "confirmed", "skipped", "skipped"]
+    assert {(r["metadata_id"], r["data"]["kind"], r["data"]["purchase_date"]) for r in imp["rows"]} == {(None, "app", "2026-09-20")}
+    monkeypatch.setattr(play, "search", lambda name, limit=4: [play_search("Prey")[0] | {"title": name}])
+    api.post(f"/api/imports/{imp['id']}/retry")
+    again = wait(api, imp["id"])
+    assert states(again)[0] == "confirmed" and again["rows"][0]["metadata_id"] and again["rows"][0]["note"] == ""
+
+
+def test_september_dates_of_older_imports_are_repaired_once(api):
+    imp = do_import(api, text=play_order("PasteLina - Icon Pack", "20 Sept 2026", "₹0.00") + play_order("Lost App", "1 Sept 2024", "₹0.00"), account="me@mail.com")
+    api.post(f"/api/imports/{imp['id']}/commit")
+    with db_module.db(write=True) as c:
+        c.execute("UPDATE ownerships SET purchase_date=NULL")
+        for day, title in (("20 Sept 2026", "PasteLina - Icon Pack"), ("1 Sept 2024", "Lost App")):
+            c.execute("UPDATE import_rows SET data=json_set(data,'$.purchase_date',NULL), note=trim(? || note) WHERE title=?",
+                      (f"Date “{day}” is unclear. Set it by hand. ", title))
+        c.execute("PRAGMA user_version=1")
+    library.upgrade()
+    library.upgrade()
+    assert [o["purchase_date"] for g in api.get("/api/games").json() for o in g["ownerships"]] == ["2026-09-20"]
+    rows = api.get(f"/api/imports/{imp['id']}").json()["rows"]
+    assert [r["data"]["purchase_date"] for r in rows] == ["2026-09-20", "2024-09-01"] and not any("unclear" in r["note"] for r in rows)
+    assert len(list(db_module.PATH.parent.glob("library-before-september-update-*.db"))) == 1
+
+
 def test_each_payment_of_a_subscription_is_kept_once(api):
     own = {"store": "Google Play", "account": "me@mail.com", "ownership_type": "subscription", "purchase_price": 399, "currency": "INR"}
     for day, code in (("2026-09-30", 201), ("2026-10-30", 201), ("2026-10-30", 409)):
